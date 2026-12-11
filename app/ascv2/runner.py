@@ -1,0 +1,486 @@
+"""Ejecución de una generación imagen + texto → vídeo, con trazabilidad completa.
+
+Cada vídeo se guarda junto a un JSON con modelo, versión exacta de pesos, semilla,
+pasos, resolución, tiempo y pico de memoria (apartado 5 del plan), de forma que
+``ascv2 regenerate video.json`` lo vuelva a producir con los mismos parámetros.
+"""
+
+from __future__ import annotations
+
+import os
+import random
+import re
+import shutil
+import signal
+import subprocess
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from ascv2 import __version__, config, envs, manifest, monitor, sysinfo
+from ascv2.engines import GenRequest, get_engine
+from ascv2.preprocess import fit_image, image_size, sha256_of, snap, snap_frames, target_size
+from ascv2.paths import get_paths
+
+ProgressCB = Callable[[dict], None]
+
+SWAP_LIMIT_BYTES = 5 * 1024**3  # regla de decisión del apartado 8
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+class GenerationError(RuntimeError):
+    pass
+
+
+class GenerationCancelled(GenerationError):
+    pass
+
+
+@dataclass
+class GenParams:
+    image: str
+    prompt: str
+    engine: str | None = None
+    preset: str = "draft"  # draft | final | smoke
+    model_id: str | None = None
+    width: int | None = None
+    height: int | None = None
+    frames: int | None = None
+    steps: int | None = None
+    guide_scale: float | str | None = None
+    seed: int | None = None
+    negative_prompt: str | None = None
+    fit_mode: str = "auto"
+    enhance: bool = False
+    enhance_backend: str = "auto"
+    prompt_is_final: bool = False  # regeneración: usar el prompt tal cual
+    end_image: str | None = None
+    mode: str | None = None  # LTX: distilled | two-stage | one-stage | two-stages-hq
+    low_ram: bool | None = None
+    project: str | None = None  # subcarpeta en projects/
+    out_dir: str | None = None
+    tag: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+def resolve_engine(p: GenParams) -> str:
+    if p.engine:
+        return p.engine
+    cfg = config.load()
+    preset = p.preset if p.preset in ("draft", "final") else "draft"
+    return cfg.get("defaults", {}).get(preset) or manifest.load_manifest()["presets"][preset]["engine"]
+
+
+def resolved_settings(p: GenParams, engine_name: str) -> dict:
+    spec = manifest.engine(engine_name)
+    preset = spec["presets"].get(p.preset) or spec["presets"]["draft"]
+    iw, ih = image_size(Path(p.image))
+    mult = int(spec["res_multiple"])
+    if p.width and p.height:
+        w, h = snap(p.width, mult), snap(p.height, mult)
+    else:
+        w, h = target_size(iw, ih, preset["width"], preset["height"], mult)
+    frames = snap_frames(p.frames or preset["frames"], spec["frame_rule"])
+    return {
+        "width": w,
+        "height": h,
+        "frames": frames,
+        "steps": p.steps if p.steps is not None else preset.get("steps"),
+        "guide_scale": p.guide_scale if p.guide_scale is not None else preset.get("guide_scale"),
+        "mode": p.mode or preset.get("mode"),
+        "low_ram": preset.get("low_ram", True) if p.low_ram is None else p.low_ram,
+        "fps": int(spec.get("fps", 24)),
+    }
+
+
+def _job_dir(p: GenParams, engine_name: str, seed: int) -> Path:
+    if p.out_dir:
+        d = Path(p.out_dir)
+    else:
+        base = get_paths().projects / (p.project or time.strftime("%Y-%m-%d"))
+        d = base / f"{time.strftime('%H%M%S')}_{engine_name}_{p.preset}_s{seed}"
+        i = 1
+        while d.exists():
+            d = d.with_name(f"{d.name}_{i}")
+            i += 1
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _env_lock_info(env_name: str) -> dict:
+    return {"env": env_name, "uv_lock_sha256": envs.lock_hash(env_name)}
+
+
+def _iter_output(stream) -> Any:
+    """Separa por \\n y por \\r (las barras de progreso reescriben la línea con \\r)."""
+    buf = ""
+    while True:
+        ch = stream.read(1)
+        if not ch:
+            if buf:
+                yield buf
+            return
+        if ch in ("\n", "\r"):
+            if buf:
+                yield buf
+            buf = ""
+        else:
+            buf += ch
+
+
+def generate(p: GenParams, on_progress: ProgressCB | None = None,
+             cancel: threading.Event | None = None) -> dict:
+    cancel = cancel or threading.Event()
+    emit = on_progress or (lambda d: None)
+    paths = get_paths()
+    paths.ensure()
+    t_start = time.time()
+
+    engine_name = resolve_engine(p)
+    spec = manifest.engine(engine_name)
+    engine = get_engine(engine_name)
+    if spec.get("dev_only") and not manifest.dev_mode() and engine_name != "demo":
+        raise GenerationError(f"El motor {engine_name} no está disponible")
+
+    model_id = None
+    model_dir = None
+    if engine_name != "demo":
+        model_id = manifest.engine_model(engine_name, p.model_id)
+        if not model_id:
+            raise GenerationError(
+                f"No hay ningún modelo instalado para el motor «{spec['label']}». Instálalo desde el Gestor de modelos.")
+        model_dir = manifest.model_path(model_id)
+        if not envs.is_ready(engine.env):
+            emit({"phase": "env", "message": f"Preparando el entorno {engine.env}…"})
+            envs.sync(engine.env, log=lambda s: emit({"phase": "env", "log": s}))
+
+    seed = p.seed if p.seed is not None and p.seed >= 0 else random.randint(0, 2**31 - 1)
+    job = _job_dir(p, engine_name, seed)
+    log_path = job / "log.txt"
+
+    # 1) Copia de la imagen de entrada (para poder regenerar) y preprocesado
+    src = Path(p.image)
+    if not src.exists():
+        raise GenerationError(f"No existe la imagen {src}")
+    input_copy = job / f"input{src.suffix.lower() or '.png'}"
+    if src.resolve() != input_copy.resolve():
+        shutil.copy2(src, input_copy)
+    st = resolved_settings(p, engine_name)
+    emit({"phase": "preprocess", "message": "Preparando la imagen…"})
+    prepared = job / "input_prepared.png"
+    prep_info = fit_image(input_copy, prepared, st["width"], st["height"], p.fit_mode)
+    end_prepared = None
+    if p.end_image:
+        if "end_frame" not in spec.get("capabilities", []):
+            raise GenerationError("Este motor no admite fotograma final; usa LTX.")
+        end_src = Path(p.end_image)
+        end_copy = job / f"end{end_src.suffix.lower() or '.png'}"
+        if end_src.resolve() != end_copy.resolve():
+            shutil.copy2(end_src, end_copy)
+        end_prepared = job / "end_prepared.png"
+        fit_image(end_copy, end_prepared, st["width"], st["height"], p.fit_mode)
+
+    # 2) Prompt (mejora opcional)
+    prompt_used = p.prompt.strip()
+    enhance_info: dict = {"backend": None}
+    if p.enhance and not p.prompt_is_final:
+        emit({"phase": "enhance", "message": "Mejorando el prompt…"})
+        from ascv2.enhance import enhance as do_enhance
+
+        prompt_used, enhance_info = do_enhance(prompt_used, p.enhance_backend)
+    if not prompt_used:
+        raise GenerationError("Escribe un texto que describa el movimiento.")
+
+    # 3) Comando del motor
+    out_mp4 = job / "video.mp4"
+    req = GenRequest(
+        image=prepared, prompt=prompt_used, output=out_mp4, width=st["width"], height=st["height"],
+        frames=st["frames"], seed=seed, steps=st["steps"], guide_scale=st["guide_scale"], fps=st["fps"],
+        negative_prompt=p.negative_prompt, model_id=model_id, model_dir=model_dir, end_image=end_prepared,
+        extra={**p.extra, "mode": st["mode"], "low_ram": st["low_ram"]},
+    )
+    engine_cmd = engine.command(req)
+    full_cmd = monitor.keep_awake_wrapper() + monitor.time_wrapper() + engine_cmd
+
+    emit({"phase": "generate", "message": "Generando vídeo…", "step": 0, "total": None, "job_dir": str(job)})
+    mon = monitor.MemoryMonitor().start()
+    env = paths.environ()
+    env["PYTHONUNBUFFERED"] = "1"
+    if engine_name == "demo":
+        env["PYTHONPATH"] = os.pathsep.join([str(paths.app), env.get("PYTHONPATH", "")])
+    t_gen = time.time()
+    step_times: list[tuple[float, int, int]] = []
+    tail: list[str] = []
+    rc = -1
+    with open(log_path, "w", encoding="utf-8") as logf:
+        logf.write("$ " + " ".join(full_cmd) + "\n")
+        proc = subprocess.Popen(full_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                env=env, cwd=str(job), start_new_session=True, bufsize=1,
+                                encoding="utf-8", errors="replace")
+        killer = threading.Thread(target=_watch_cancel, args=(proc, cancel), daemon=True)
+        killer.start()
+        assert proc.stdout is not None
+        try:
+            for raw in _iter_output(proc.stdout):
+                line = _ANSI.sub("", raw).rstrip()
+                if not line:
+                    continue
+                logf.write(line + "\n")
+                tail.append(line)
+                if len(tail) > 400:
+                    del tail[:200]
+                pr = engine.parse_progress(line)
+                if pr:
+                    step, total = pr
+                    if not step_times or step_times[-1][1:] != (step, total):
+                        step_times.append((time.time(), step, total))
+                    emit({"phase": "generate", "step": step, "total": total, "line": line[-200:]})
+                elif not monitor.is_time_report_line(line):
+                    emit({"phase": "generate", "line": line[-200:]})
+            rc = proc.wait()
+        finally:
+            if proc.poll() is None:
+                _kill(proc)
+            mem = mon.stop()
+    t_gen_end = time.time()
+
+    if cancel.is_set():
+        raise GenerationCancelled("Generación cancelada")
+    time_report = monitor.parse_time_report("\n".join(tail[-60:]))
+    if rc != 0 or not out_mp4.exists() or out_mp4.stat().st_size == 0:
+        hint = _diagnose("\n".join(tail[-80:]))
+        raise GenerationError(f"El motor terminó con error (código {rc}). {hint} Registro: {log_path}")
+
+    vinfo = monitor.video_info(out_mp4)
+    per_step = _per_step(step_times)
+    mem_flags = []
+    if mem["pressure_max"] == "red":
+        mem_flags.append("presion_roja")
+    if (mem.get("swap_increase_bytes") or 0) > SWAP_LIMIT_BYTES:
+        mem_flags.append("swap_mayor_5GB")
+
+    lock_entry = manifest.installed_entry(model_id) if model_id else None
+    model_spec = manifest.model(model_id) if model_id else None
+    trace = {
+        "ascv2_version": __version__,
+        "created_at": monitor.now_iso(),
+        "status": "ok",
+        "engine": engine_name,
+        "engine_label": spec["label"],
+        "preset": p.preset,
+        "model": None if not model_id else {
+            "id": model_id,
+            "repo": model_spec["repo"],
+            "revision_commit": (lock_entry or {}).get("commit"),
+            "subfolder": model_spec.get("subfolder"),
+            "quant": model_spec.get("quant"),
+            "license": model_spec.get("license"),
+            "converted_with": (lock_entry or {}).get("converted_with"),
+        },
+        "engine_software": _engine_software(engine_name),
+        "environment": _env_lock_info(engine.env),
+        "params": {
+            "seed": seed,
+            "width": st["width"],
+            "height": st["height"],
+            "frames": st["frames"],
+            "fps": st["fps"],
+            "steps": engine.effective_steps(req),
+            "guide_scale": req.guide_scale,
+            "mode": st["mode"],
+            "low_ram": st["low_ram"] if engine_name == "ltx" else None,
+            "negative_prompt": p.negative_prompt,
+            "fit_mode": prep_info["mode"],
+            "extra": p.extra,
+        },
+        "prompt": {
+            "original": p.prompt,
+            "used": prompt_used,
+            "enhanced": bool(p.enhance and not p.prompt_is_final),
+            "enhancer": enhance_info,
+        },
+        "input_image": {"file": input_copy.name, "prepared_file": prepared.name, **prep_info},
+        "end_image": end_prepared.name if end_prepared else None,
+        "timing": {
+            "total_s": round(t_gen_end - t_start, 2),
+            "generation_s": round(t_gen_end - t_gen, 2),
+            "per_step_s": per_step,
+            "steps_observed": step_times[-1][2] if step_times else None,
+        },
+        "memory": {**time_report, **mem, "flags": mem_flags},
+        "system": sysinfo.system_summary(),
+        "output": {"file": out_mp4.name, "sha256": sha256_of(out_mp4), "bytes": out_mp4.stat().st_size, **vinfo},
+        "command": [_redact(x, paths) for x in engine_cmd],
+        "tag": p.tag,
+        "job": _rel_job(job, paths),
+    }
+    config.write_json_atomic(job / "video.json", trace)
+    emit({"phase": "done", "message": "Vídeo listo", "job_dir": str(job), "trace": trace})
+    return trace
+
+
+def _rel_job(job: Path, paths) -> str:
+    try:
+        return str(job.resolve().relative_to(paths.projects.resolve()))
+    except ValueError:
+        return str(job)
+
+
+def _engine_software(engine_name: str) -> dict:
+    pk = manifest.engine_packages()
+    if engine_name in ("wan5b", "fastwan", "wan14b"):
+        return {"package": "mlx-video", **pk.get("mlx-video", {})}
+    if engine_name == "ltx":
+        return {"package": "ltx-2-mlx", **pk.get("ltx-2-mlx", {})}
+    return {"package": "ascv2-demo", "version": __version__}
+
+
+def _redact(arg: str, paths) -> str:
+    """Rutas relativas a ASCV2/ en el JSON (portátil entre Macs)."""
+    s = str(arg)
+    root = str(paths.root)
+    return s.replace(root, "${ASCV2_ROOT}") if root in s else s
+
+
+def _per_step(step_times: list[tuple[float, int, int]]) -> float | None:
+    if len(step_times) < 2:
+        return None
+    # pasos del último bucle (el de mayor total visto al final)
+    last_total = step_times[-1][2]
+    pts = [(t, s) for t, s, tot in step_times if tot == last_total]
+    if len(pts) < 2 or pts[-1][1] == pts[0][1]:
+        return None
+    return round((pts[-1][0] - pts[0][0]) / (pts[-1][1] - pts[0][1]), 3)
+
+
+def _diagnose(tail: str) -> str:
+    low = tail.lower()
+    if "out of memory" in low or "insufficient memory" in low or "metal::malloc" in low or "killed" in low:
+        return ("Parece falta de memoria: baja la resolución o los fotogramas, usa q4/int4, cierra otras apps "
+                "o amplía el límite de memoria de la GPU.")
+    if "no such file" in low and "safetensors" in low:
+        return "Faltan ficheros del modelo: verifica el modelo en el Gestor de modelos."
+    if "401" in low or "403" in low or "gated" in low:
+        return "El modelo exige aceptar la licencia y un token de Hugging Face."
+    if "modulenotfounderror" in low:
+        return "El entorno del motor está incompleto: el gestor lo reparará al reintentar."
+    return ""
+
+
+def _kill(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        return
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def _watch_cancel(proc: subprocess.Popen, cancel: threading.Event) -> None:
+    while proc.poll() is None:
+        if cancel.wait(0.5):
+            _kill(proc)
+            return
+
+
+# --- regeneración y comparación (criterio de aceptación 3) --------------------------
+
+def params_from_trace(trace_path: Path) -> GenParams:
+    trace_path = Path(trace_path)
+    t = config.read_json(trace_path)
+    if not t:
+        raise GenerationError(f"No se pudo leer {trace_path}")
+    job = trace_path.parent
+    pr = t["params"]
+    return GenParams(
+        image=str(job / t["input_image"]["file"]),
+        prompt=t["prompt"]["used"],
+        prompt_is_final=True,
+        engine=t["engine"],
+        preset=t.get("preset", "draft"),
+        model_id=(t.get("model") or {}).get("id"),
+        width=pr["width"], height=pr["height"], frames=pr["frames"],
+        steps=pr["steps"] if isinstance(pr.get("steps"), int) else None,
+        guide_scale=pr.get("guide_scale"),
+        seed=pr["seed"],
+        negative_prompt=pr.get("negative_prompt"),
+        fit_mode=pr.get("fit_mode", "auto"),
+        end_image=str(job / t["end_image"].replace("_prepared", "")) if t.get("end_image") else None,
+        mode=pr.get("mode"),
+        low_ram=pr.get("low_ram"),
+        extra=pr.get("extra") or {},
+    )
+
+
+def regenerate(trace_path: Path, on_progress: ProgressCB | None = None,
+               cancel: threading.Event | None = None) -> dict:
+    trace_path = Path(trace_path)
+    original = config.read_json(trace_path)
+    p = params_from_trace(trace_path)
+    # La imagen final del primer job ya es la de entrada; el end_image se buscó por nombre.
+    if p.end_image and not Path(p.end_image).exists():
+        cands = list(trace_path.parent.glob("end.*"))
+        p.end_image = str(cands[0]) if cands else None
+    p.project = "regeneraciones"
+    p.tag = f"regeneracion_de:{trace_path.parent.name}"
+    new = generate(p, on_progress, cancel)
+    new_job = get_paths().projects / new["job"]
+    new["comparison_with_original"] = compare_videos(trace_path.parent / original["output"]["file"],
+                                                     new_job / new["output"]["file"])
+    config.write_json_atomic(new_job / "video.json", new)
+    return new
+
+
+def decode_frames(path: Path, width: int | None = None, height: int | None = None):
+    import numpy as np
+
+    info = monitor.video_info(path)
+    w, h = width or info.get("width"), height or info.get("height")
+    if not w or not h:
+        raise GenerationError(f"No se pudo leer la resolución de {path}")
+    r = subprocess.run([monitor.ffmpeg_exe(), "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "rgb24",
+                        "-s", f"{w}x{h}", "-"], capture_output=True, check=True)
+    arr = np.frombuffer(r.stdout, dtype=np.uint8)
+    return arr.reshape(-1, h, w, 3)
+
+
+def compare_videos(a: Path, b: Path) -> dict:
+    """Identidad bit a bit y, si no lo son, diferencia por píxel y PSNR."""
+    import numpy as np
+
+    same_bytes = sha256_of(a) == sha256_of(b)
+    fa, fb = decode_frames(a), decode_frames(b)
+    n = min(len(fa), len(fb))
+    if n == 0 or fa.shape[1:] != fb.shape[1:]:
+        return {"identical_bytes": same_bytes, "comparable": False}
+    d = np.abs(fa[:n].astype(np.int16) - fb[:n].astype(np.int16))
+    mse = float((d.astype(np.float32) ** 2).mean())
+    psnr = float("inf") if mse == 0 else 10 * np.log10(255.0**2 / mse)
+    return {
+        "identical_bytes": same_bytes,
+        "identical_pixels": bool(d.max() == 0) and len(fa) == len(fb),
+        "frames_compared": n,
+        "max_abs_diff": int(d.max()),
+        "mean_abs_diff": round(float(d.mean()), 4),
+        "psnr_db": None if psnr == float("inf") else round(psnr, 2),
+    }
+
+
+def extract_last_frame(video: Path, dst: Path) -> Path:
+    """Último fotograma de un clip → imagen inicial del siguiente (encadenar clips)."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([monitor.ffmpeg_exe(), "-v", "error", "-y", "-sseof", "-0.25", "-i", str(video),
+                    "-update", "1", "-frames:v", "1", str(dst)], check=True)
+    if not dst.exists():
+        frames = decode_frames(video)
+        from PIL import Image
+
+        Image.fromarray(frames[-1]).save(dst)
+    return dst

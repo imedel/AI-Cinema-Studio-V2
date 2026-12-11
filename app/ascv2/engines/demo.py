@@ -1,0 +1,34 @@
+"""Motor de demostración (sin IA).
+
+Hace un movimiento de cámara tipo «Ken Burns» sobre la imagen. Sirve para probar la
+interfaz, el registro de trazabilidad y las pruebas automáticas en cualquier
+equipo (incluido Linux/CI). Solo aparece con ``ASCV2_DEV=1``.
+"""
+
+from __future__ import annotations
+
+import sys
+
+from ascv2.engines.base import Engine, GenRequest
+
+
+class DemoEngine(Engine):
+    name = "demo"
+    env = "core"
+
+    def python(self) -> str:
+        return sys.executable
+
+    def command(self, req: GenRequest) -> list[str]:
+        return [
+            self.python(), "-m", "ascv2.engines.demo_render",
+            "--image", str(req.image),
+            "--prompt", req.prompt,
+            "--width", str(req.width),
+            "--height", str(req.height),
+            "--frames", str(req.frames),
+            "--fps", str(req.fps),
+            "--seed", str(req.seed),
+            "--steps", str(req.steps or 4),
+            "--output", str(req.output),
+        ]

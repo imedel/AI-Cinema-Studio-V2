@@ -1,0 +1,44 @@
+[project]
+name = "ascv2"
+version = "1.0.0"
+description = "AI Studio Cinema V2 — animar una imagen a partir de un texto (Image-to-Video) en local, en Apple Silicon"
+requires-python = ">=3.12,<3.13"
+license = { text = "MIT" }
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.9",
+    "pillow>=10.4",
+    "numpy>=1.26",
+    "httpx>=0.27",
+    "keyring>=25.0",
+    "imageio-ffmpeg>=0.5.1",
+    "pillow-heif>=0.18",  # fotos HEIC del iPhone
+    "huggingface_hub[hf_xet]>=0.26",  # CLI hf para descargas manuales
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+
+[project.scripts]
+ascv2 = "ascv2.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ascv2"]
+
+[tool.uv]
+# Solo se resuelve para Mac con Apple Silicon (destino) y Linux x86_64 (CI / pruebas).
+environments = [
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

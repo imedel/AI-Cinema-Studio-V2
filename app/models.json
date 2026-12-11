@@ -1,0 +1,312 @@
+{
+  "schema": 1,
+  "updated": "2026-12-11",
+  "notes": "Tamaños medidos sobre los ficheros publicados en Hugging Face el 11/12/2026. 'revision' = 'main' se resuelve al commit exacto en la primera descarga y queda fijado en models/models.lock.json (versión + SHA-256 de cada fichero). Para fijarlo antes, sustituye 'main' por el hash del commit.",
+
+  "licenses": {
+    "apache-2.0": {
+      "name": "Apache 2.0",
+      "summary": "Licencia abierta. Puedes usar los modelos y los vídeos que generes también con fines comerciales, incluido un negocio en España/UE. Hay que conservar el aviso de copyright y la licencia si redistribuyes los pesos.",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0",
+      "commercial": true
+    },
+    "ltx-2-community": {
+      "name": "LTX-2.x Community License (Lightricks)",
+      "summary": "Gratuita para personas y empresas con menos de 10 millones de dólares de ingresos anuales, también para uso comercial. Por encima de esa cifra hay que contratar una licencia de pago con Lightricks. Prohíbe ciertos usos (p. ej. engañar haciendo pasar el contenido por real, o dañar a terceros).",
+      "url": "https://huggingface.co/Lightricks/LTX-2.5",
+      "commercial": "condicionada (< 10 M$ ingresos/año)"
+    },
+    "gemma": {
+      "name": "Gemma Terms of Use (Google)",
+      "summary": "Codificador de texto que usa LTX-2.3. Uso comercial permitido aceptando la política de uso prohibido de Google.",
+      "url": "https://ai.google.dev/gemma/terms",
+      "commercial": true
+    },
+    "mit-openai": {
+      "name": "MIT (CLIP de OpenAI)",
+      "summary": "Solo se usa para medir la fidelidad en la evaluación comparativa (Etapa 5). Licencia MIT.",
+      "url": "https://github.com/openai/CLIP/blob/main/LICENSE",
+      "commercial": true
+    },
+    "qwen": {
+      "name": "Apache 2.0 (Qwen3)",
+      "summary": "LLM local pequeño para mejorar prompts. Apache 2.0: uso comercial permitido.",
+      "url": "https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507",
+      "commercial": true
+    }
+  },
+
+  "models": {
+    "fastwan-5b": {
+      "label": "FastWan2.2-TI2V-5B (destilado DMD, 3 pasos)",
+      "repo": "lBroth/FastWan2.2-TI2V-5B-MLX",
+      "revision": "main",
+      "include": ["config.json", "model.safetensors", "t5_encoder.safetensors", "vae.safetensors", "README.md"],
+      "size_gb": 24.2,
+      "license": "apache-2.0",
+      "env": "wan",
+      "engine": "fastwan",
+      "quant": "bf16 (DiT), destilado a 3 pasos",
+      "gated": false,
+      "notes": "Conversión MLX de FastVideo/FastWan2.2-TI2V-5B-FullAttn. Admite imagen de entrada (I2V). El muestreo DMD de 3 pasos lo aplica engine_scripts/fastwan_dmd.py sobre mlx-video.",
+      "source_doc": "https://huggingface.co/lBroth/FastWan2.2-TI2V-5B-MLX"
+    },
+    "wan5b-q4": {
+      "label": "Wan2.2-TI2V-5B MLX q4",
+      "repo": "SceneWorks/wan2.2-ti2v-5b-mlx",
+      "revision": "main",
+      "subfolder": "q4",
+      "include": ["q4/config.json", "q4/model.safetensors", "q4/t5_encoder.safetensors", "q4/vae.safetensors", "q4/tokenizer.json"],
+      "size_gb": 17.1,
+      "license": "apache-2.0",
+      "env": "wan",
+      "engine": "wan5b",
+      "quant": "int4 (group 64)",
+      "gated": false,
+      "fallback": "wan5b-q4-conv",
+      "notes": "Conversión publicada (q4) para ahorrar el paso de convertir. Si no carga en mlx-video, el asistente usa la ruta oficial: descargar Wan-AI/Wan2.2-TI2V-5B y convertir con --quantize --bits 4 (modelo 'wan5b-q4-conv').",
+      "source_doc": "https://huggingface.co/SceneWorks/wan2.2-ti2v-5b-mlx"
+    },
+    "wan5b-q8": {
+      "label": "Wan2.2-TI2V-5B MLX q8",
+      "repo": "Anes1032/Wan2.2-TI2V-5B-mlx-q8",
+      "revision": "main",
+      "include": ["config.json", "model.safetensors", "t5_encoder.safetensors", "vae.safetensors", "LICENSE", "NOTICE", "README.md"],
+      "size_gb": 19.6,
+      "license": "apache-2.0",
+      "env": "wan",
+      "engine": "wan5b",
+      "quant": "int8 (group 64)",
+      "gated": false,
+      "notes": "Convertido con mlx_video.models.wan_2.convert --quantize --bits 8 --group-size 64.",
+      "source_doc": "https://huggingface.co/Anes1032/Wan2.2-TI2V-5B-mlx-q8"
+    },
+    "wan5b-q4-conv": {
+      "label": "Wan2.2-TI2V-5B q4 (conversión local desde los pesos oficiales)",
+      "repo": "Wan-AI/Wan2.2-TI2V-5B",
+      "revision": "main",
+      "include": ["config.json", "Wan2.2_VAE.pth", "models_t5_umt5-xxl-enc-bf16.pth", "diffusion_pytorch_model*.safetensors", "diffusion_pytorch_model.safetensors.index.json", "google/umt5-xxl/*"],
+      "size_gb": 34.2,
+      "license": "apache-2.0",
+      "env": "wan",
+      "engine": "wan5b",
+      "quant": "int4 (convertido en el Mac)",
+      "gated": false,
+      "hidden_in_packages": true,
+      "convert": {
+        "module": "convert",
+        "args": ["--quantize", "--bits", "4", "--group-size", "64"],
+        "output_subdir": "mlx-q4",
+        "delete_source_after": false
+      },
+      "notes": "Ruta B del plan (Etapa 2, ruta A con conversión). Pesos oficiales completos + conversión/cuantización con mlx-video.",
+      "source_doc": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B"
+    },
+    "ltx25-q8": {
+      "label": "LTX-2.5 MLX q8 (con audio)",
+      "repo": "dgrauet/ltx-2.5-mlx-q8",
+      "revision": "main",
+      "include": ["*"],
+      "exclude": [".gitattributes"],
+      "size_gb": 74.7,
+      "license": "ltx-2-community",
+      "env": "ltx",
+      "engine": "ltx",
+      "quant": "int8",
+      "gated": true,
+      "mirror": "MrMofer/ltx-2.5-mlx-q8",
+      "notes": "Paquete oficial del autor de ltx-2-mlx (incluye transformer dev + distilled y el codificador Gemma-4). Repositorio con acceso restringido: hay que aceptar la licencia en Hugging Face con tu cuenta y dar un token de lectura (el asistente lo guarda en el llavero de macOS).",
+      "source_doc": "https://huggingface.co/dgrauet/ltx-2.5-mlx-q8"
+    },
+    "ltx23-q4": {
+      "label": "LTX-2.3 MLX int4 (respaldo, solo modo destilado)",
+      "repo": "dgrauet/ltx-2.3-mlx-q4",
+      "revision": "main",
+      "include": ["*"],
+      "exclude": [".gitattributes", "transformer-dev.safetensors", "transformer-distilled-1.1.safetensors", "ltx-2.3-22b-distilled-lora-384*.safetensors", "spatial_upscaler_x1_5*"],
+      "size_gb": 20.7,
+      "license": "ltx-2-community",
+      "env": "ltx",
+      "engine": "ltx",
+      "quant": "int4",
+      "gated": false,
+      "requires": ["gemma3-12b-4bit"],
+      "notes": "Se descarga solo lo necesario para --distilled (transformer destilado ~11 GB + VAE + upscaler x2). LTX-2.3 necesita el codificador Gemma 3 12B aparte.",
+      "source_doc": "https://huggingface.co/dgrauet/ltx-2.3-mlx-q4"
+    },
+    "gemma3-12b-4bit": {
+      "label": "Gemma 3 12B 4-bit (codificador de texto de LTX-2.3)",
+      "repo": "mlx-community/gemma-3-12b-it-4bit",
+      "revision": "main",
+      "include": ["*.json", "*.safetensors", "tokenizer.model", "*.jinja"],
+      "size_gb": 8.1,
+      "license": "gemma",
+      "env": "ltx",
+      "engine": null,
+      "quant": "int4",
+      "gated": false,
+      "hidden_in_packages": true,
+      "source_doc": "https://huggingface.co/mlx-community/gemma-3-12b-it-4bit"
+    },
+    "wan14b-q4": {
+      "label": "Wan2.2-I2V-A14B MLX q4 (MoE, experimental)",
+      "repo": "SceneWorks/wan2.2-i2v-a14b-mlx",
+      "revision": "main",
+      "subfolder": "q4",
+      "include": ["q4/config.json", "q4/high_noise_model.safetensors", "q4/low_noise_model.safetensors", "q4/t5_encoder.safetensors", "q4/vae.safetensors", "q4/tokenizer.json"],
+      "size_gb": 28.6,
+      "license": "apache-2.0",
+      "env": "wan",
+      "engine": "wan14b",
+      "quant": "int4 (group 64)",
+      "gated": false,
+      "notes": "Techo de calidad del plan; al límite en 24 GB: solo clips cortos a 512x320.",
+      "source_doc": "https://huggingface.co/SceneWorks/wan2.2-i2v-a14b-mlx"
+    },
+    "prompt-llm": {
+      "label": "Qwen3-4B-Instruct-2507 4-bit (mejora de prompt)",
+      "repo": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
+      "revision": "main",
+      "include": ["*.json", "*.safetensors", "*.txt", "*.jinja", "tokenizer.model"],
+      "size_gb": 2.3,
+      "license": "qwen",
+      "env": "enhance",
+      "engine": null,
+      "quant": "int4",
+      "gated": false,
+      "optional": true,
+      "notes": "LLM local pequeño (MLX) que amplía el texto sencillo a 'sujeto + acción + cámara + luz' y lo traduce al inglés.",
+      "source_doc": "https://huggingface.co/mlx-community/Qwen3-4B-Instruct-2507-4bit"
+    },
+    "eval-dinov2": {
+      "label": "DINOv2-small (métrica de fidelidad, Etapa 5)",
+      "repo": "facebook/dinov2-small",
+      "revision": "main",
+      "include": ["config.json", "model.safetensors", "preprocessor_config.json"],
+      "size_gb": 0.09,
+      "license": "apache-2.0",
+      "env": "eval",
+      "engine": null,
+      "gated": false,
+      "hidden_in_packages": true,
+      "source_doc": "https://huggingface.co/facebook/dinov2-small"
+    },
+    "eval-clip": {
+      "label": "CLIP ViT-B/32 (métrica de fidelidad, Etapa 5)",
+      "repo": "openai/clip-vit-base-patch32",
+      "revision": "main",
+      "include": ["config.json", "model.safetensors", "preprocessor_config.json", "tokenizer*.json", "vocab.json", "merges.txt", "special_tokens_map.json"],
+      "size_gb": 0.61,
+      "license": "mit-openai",
+      "env": "eval",
+      "engine": null,
+      "gated": false,
+      "hidden_in_packages": true,
+      "source_doc": "https://huggingface.co/openai/clip-vit-base-patch32"
+    }
+  },
+
+  "packages": {
+    "basico": {
+      "label": "Básico",
+      "models": ["fastwan-5b", "wan5b-q4"],
+      "purpose": "Empezar rápido con la descarga más pequeña: borradores en 3 pasos y render final con Wan 5B q4."
+    },
+    "recomendado": {
+      "label": "Recomendado",
+      "models": ["fastwan-5b", "wan5b-q4", "wan5b-q8", "ltx25-q8"],
+      "purpose": "Uso normal: borradores rápidos, render final (Wan 5B q8) y la opción de audio con LTX-2.5."
+    },
+    "completo": {
+      "label": "Completo",
+      "models": ["fastwan-5b", "wan5b-q4", "wan5b-q8", "ltx25-q8", "wan14b-q4", "ltx23-q4"],
+      "purpose": "Probar la máxima calidad (Wan A14B) y tener LTX-2.3 int4 como motor de respaldo."
+    }
+  },
+
+  "engines": {
+    "fastwan": {
+      "label": "FastWan 5B · borrador en 3 pasos",
+      "env": "wan",
+      "models": ["fastwan-5b"],
+      "res_multiple": 32,
+      "frame_rule": "4n+1",
+      "fps": 24,
+      "base_area": "832x480",
+      "capabilities": ["i2v"],
+      "presets": {
+        "draft": {"width": 832, "height": 480, "frames": 81, "steps": 3, "guide_scale": 1.0},
+        "final": {"width": 1280, "height": 704, "frames": 81, "steps": 3, "guide_scale": 1.0},
+        "smoke": {"width": 416, "height": 256, "frames": 33, "steps": 3, "guide_scale": 1.0}
+      }
+    },
+    "wan5b": {
+      "label": "Wan2.2 TI2V 5B · motor principal",
+      "env": "wan",
+      "models": ["wan5b-q8", "wan5b-q4", "wan5b-q4-conv"],
+      "res_multiple": 32,
+      "frame_rule": "4n+1",
+      "fps": 24,
+      "capabilities": ["i2v"],
+      "presets": {
+        "draft": {"width": 832, "height": 480, "frames": 49, "steps": 20, "guide_scale": 5.0},
+        "final": {"width": 1280, "height": 704, "frames": 81, "steps": 30, "guide_scale": 5.0},
+        "smoke": {"width": 416, "height": 256, "frames": 25, "steps": 8, "guide_scale": 5.0}
+      }
+    },
+    "ltx": {
+      "label": "LTX-2.5 · alternativa con audio",
+      "env": "ltx",
+      "models": ["ltx25-q8", "ltx23-q4"],
+      "res_multiple": 64,
+      "frame_rule": "8k+1",
+      "fps": 24,
+      "capabilities": ["i2v", "audio", "end_frame"],
+      "presets": {
+        "draft": {"width": 512, "height": 320, "frames": 97, "mode": "distilled", "low_ram": true},
+        "final": {"width": 704, "height": 448, "frames": 97, "mode": "distilled", "low_ram": true},
+        "smoke": {"width": 512, "height": 320, "frames": 33, "mode": "distilled", "low_ram": true}
+      }
+    },
+    "wan14b": {
+      "label": "Wan2.2 I2V A14B · experimental",
+      "env": "wan",
+      "models": ["wan14b-q4"],
+      "res_multiple": 16,
+      "frame_rule": "4n+1",
+      "fps": 16,
+      "capabilities": ["i2v"],
+      "presets": {
+        "draft": {"width": 512, "height": 320, "frames": 49, "steps": 10, "guide_scale": "3.5,3.5"},
+        "final": {"width": 512, "height": 320, "frames": 81, "steps": 20, "guide_scale": "3.5,3.5"},
+        "smoke": {"width": 512, "height": 320, "frames": 17, "steps": 4, "guide_scale": "3.5,3.5"}
+      }
+    },
+    "demo": {
+      "label": "Demostración (sin IA, solo para probar la app)",
+      "env": "core",
+      "models": [],
+      "res_multiple": 16,
+      "frame_rule": "4n+1",
+      "fps": 24,
+      "dev_only": true,
+      "capabilities": ["i2v"],
+      "presets": {
+        "draft": {"width": 640, "height": 352, "frames": 49, "steps": 4},
+        "final": {"width": 832, "height": 480, "frames": 81, "steps": 8},
+        "smoke": {"width": 320, "height": 192, "frames": 25, "steps": 2}
+      }
+    }
+  },
+
+  "presets": {
+    "draft": {"label": "Borrador", "engine": "fastwan", "description": "FastWan, 3 pasos, 480p: para probar ideas en minutos."},
+    "final": {"label": "Final", "engine": "wan5b", "description": "Wan 5B completo (o LTX), 704–720p: la versión buena."}
+  },
+
+  "engine_packages": {
+    "mlx-video": {"git": "https://github.com/Blaizzy/mlx-video", "commit": "87db56a51758fefb748a359b90a5283bb8ba4837"},
+    "ltx-2-mlx": {"git": "https://github.com/dgrauet/ltx-2-mlx", "commit": "fb838fbdde30b8f93b6bdf27099528946181c524", "version": "0.18.0"},
+    "uv": {"version": "0.11.32", "asset": "uv-aarch64-apple-darwin.tar.gz", "sha256": "ed336d0ba49db8ef89b2b41fffa372ce63bd032f22a56f001c265891aec32829"}
+  }
+}

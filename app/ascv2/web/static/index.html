@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>ASCV2 · AI Studio Cinema</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/estudio" aria-label="Inicio">
+      <img src="/static/icon.svg" alt="" width="28" height="28">
+      <span>AI Studio Cinema <b>V2</b></span>
+    </a>
+    <nav class="tabs" id="tabs" aria-label="Secciones">
+      <a href="#/estudio" data-tab="estudio">Estudio</a>
+      <a href="#/proyectos" data-tab="proyectos">Proyectos</a>
+      <a href="#/modelos" data-tab="modelos">Gestor de modelos</a>
+      <a href="#/evaluacion" data-tab="evaluacion">Evaluación</a>
+      <a href="#/ayuda" data-tab="ayuda">Ayuda</a>
+    </nav>
+    <div class="topbar-right">
+      <span id="task-indicator" class="task-indicator" hidden></span>
+    </div>
+  </header>
+  <main id="view" class="view" tabindex="-1"><div class="loading">Cargando…</div></main>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>

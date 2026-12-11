@@ -1,0 +1,18 @@
+# Entorno de evaluación (Etapa 5): métricas tipo VBench (DINOv2/CLIP, flujo óptico).
+[project]
+name = "ascv2-env-eval"
+version = "1.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "torch>=2.5",
+    "transformers>=4.46",
+    "opencv-python-headless>=4.10",
+    "pillow>=10.4",
+    "numpy>=1.26",
+    "imageio>=2.35",
+    "imageio-ffmpeg>=0.5.1",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]

@@ -1,0 +1,18 @@
+# Entorno del motor LTX (ltx-2-mlx): LTX-2.5 q8 y LTX-2.3 int4, con --low-ram.
+[project]
+name = "ascv2-env-ltx"
+version = "1.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "ltx-core-mlx",
+    "ltx-pipelines-mlx",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
+[tool.uv.sources]
+# Versión fijada (v0.18.0) de dgrauet/ltx-2-mlx — ver app/models.json › engine_packages
+ltx-core-mlx = { git = "https://github.com/dgrauet/ltx-2-mlx", rev = "fb838fbdde30b8f93b6bdf27099528946181c524", subdirectory = "packages/ltx-core-mlx" }
+ltx-pipelines-mlx = { git = "https://github.com/dgrauet/ltx-2-mlx", rev = "fb838fbdde30b8f93b6bdf27099528946181c524", subdirectory = "packages/ltx-pipelines-mlx" }

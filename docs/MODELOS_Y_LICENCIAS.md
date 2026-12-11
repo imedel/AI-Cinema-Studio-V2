@@ -1,0 +1,46 @@
+# Modelos y licencias
+
+Fuente de verdad: `app/models.json`. Al descargar, la revisión se resuelve a un **commit** concreto
+que queda registrado en `models/models.lock.json` junto con el SHA-256 de cada archivo.
+
+## Modelos
+
+| id | Repositorio Hugging Face | Tamaño | Motor | Licencia | Paquete |
+|---|---|---|---|---|---|
+| fastwan-5b | `lBroth/FastWan2.2-TI2V-5B-MLX` | 24,2 GB | fastwan | Apache 2.0 | Básico |
+| wan5b-q4 | `SceneWorks/wan2.2-ti2v-5b-mlx` (carpeta `q4`) | 17,1 GB | wan5b | Apache 2.0 | Básico |
+| wan5b-q8 | `Anes1032/Wan2.2-TI2V-5B-mlx-q8` | 19,6 GB | wan5b | Apache 2.0 | Recomendado |
+| ltx25-q8 | `dgrauet/ltx-2.5-mlx-q8` (*acceso restringido*) | 74,7 GB | ltx | LTX-2 Community | Recomendado |
+| wan14b-q4 | `SceneWorks/wan2.2-i2v-a14b-mlx` (carpeta `q4`) | 28,6 GB | wan14b | Apache 2.0 | Completo |
+| ltx23-q4 | `dgrauet/ltx-2.3-mlx-q4` | 20,7 GB | ltx (respaldo) | LTX-2 Community | Completo |
+| gemma3-12b-4bit | `mlx-community/gemma-3-12b-it-4bit` | 8,1 GB | codificador de texto de LTX-2.3 | Gemma | Completo |
+| wan5b-q4-conv | `Wan-AI/Wan2.2-TI2V-5B` → conversión local q4 | 34,2 GB descarga | wan5b (respaldo) | Apache 2.0 | oculto |
+| prompt-llm | `mlx-community/Qwen3-4B-Instruct-2507-4bit` | 2,3 GB | mejora de prompt | Apache 2.0 | opcional |
+| eval-dinov2 | `facebook/dinov2-small` | 0,09 GB | métricas | Apache 2.0 | se baja al evaluar |
+| eval-clip | `openai/clip-vit-base-patch32` | 0,61 GB | métricas | MIT | se baja al evaluar |
+
+Totales aproximados (sin entornos): **Básico ≈ 41 GB · Recomendado ≈ 136 GB · Completo ≈ 193 GB**.
+Los entornos de Python (MLX, PyTorch para métricas) suman ≈ 5–8 GB más.
+
+## Licencias (resumen, no es asesoramiento legal)
+
+- **Apache 2.0** (Wan 2.2, FastWan, DINOv2, Qwen3): uso comercial permitido; conservar avisos al
+  redistribuir pesos.
+- **LTX-2.x Community License** (Lightricks): gratuita, también comercial, para personas/empresas con
+  **< 10 M$ de ingresos anuales**; por encima, licencia de pago. Incluye una política de usos
+  prohibidos. Los repositorios de LTX-2.5 exigen aceptar las condiciones en Hugging Face y un token.
+- **Gemma Terms of Use**: uso comercial permitido aceptando la política de uso prohibido de Google.
+- **MIT** (CLIP de OpenAI): solo para métricas.
+
+El asistente muestra estos resúmenes con enlace al texto completo y registra la aceptación en
+`config.json` (`licenses_accepted`) antes de descargar.
+
+## Código de terceros (fijado por commit)
+
+| Paquete | Uso | Commit / versión | Licencia |
+|---|---|---|---|
+| mlx-video (Blaizzy) | inferencia y conversión Wan 2.2 en MLX | `87db56a51758fefb748a359b90a5283bb8ba4837` | MIT |
+| ltx-2-mlx (dgrauet) | inferencia LTX-2.x en MLX | `fb838fbdde30b8f93b6bdf27099528946181c524` (v0.18.0) | MIT |
+| MLX (Apple) | framework | 0.32.5 (lock) | MIT |
+| uv (Astral) | gestor de entornos | 0.11.32 (SHA-256 verificado) | MIT / Apache 2.0 |
+| python-build-standalone | Python 3.12 portátil | vía uv | MPL 2.0 / PSF |

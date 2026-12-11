@@ -1,0 +1,139 @@
+#!/bin/bash
+# Instalador de AI Studio Cinema V2 (ASCV2) en un disco externo Thunderbolt.
+#
+# - Te pide (con una ventana) el disco o carpeta donde instalar.
+# - Crea ASCV2/ con la estructura del plan (runtime, envs, models, app, projects, logs).
+# - Descarga uv (versión fijada y verificada con SHA-256) y un Python 3.12 autónomo.
+# - Crea el entorno principal desde su lockfile y el lanzador «Abrir ASCV2.app».
+# - No instala nada en el disco interno ni toca el Python del sistema.
+#
+# Volver a ejecutarlo sobre una instalación existente ACTUALIZA la app sin tocar
+# modelos, proyectos ni configuración.
+set -euo pipefail
+
+UV_VERSION="0.11.32"
+UV_ASSET="uv-aarch64-apple-darwin.tar.gz"
+UV_SHA256="ed336d0ba49db8ef89b2b41fffa372ce63bd032f22a56f001c265891aec32829"
+
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # carpeta descomprimida del zip
+
+say()   { printf "\n\033[1;35m▸ %s\033[0m\n" "$1"; }
+ok()    { printf "  \033[32m✓\033[0m %s\n" "$1"; }
+warn()  { printf "  \033[33m!\033[0m %s\n" "$1"; }
+die()   { printf "\n\033[31m✗ %s\033[0m\n" "$1"; osascript -e "display alert \"No se pudo instalar ASCV2\" message \"$1\" as critical" >/dev/null 2>&1 || true; exit 1; }
+ask_ok() { osascript -e "button returned of (display dialog \"$1\" buttons {\"Cancelar\", \"Continuar\"} default button \"Continuar\" with icon caution)" 2>/dev/null | grep -q Continuar; }
+
+clear || true
+cat <<'EOF'
+   ___   ____ _______   _____
+  / _ | / __// ___/ | / /_  /    AI Studio Cinema V2 · Instalador
+ / __ |_\ \ / /__ | |/ / / /_    Imagen + texto → vídeo, en local
+/_/ |_/___/ \___/ |___/ /___/
+EOF
+
+# 1. Equipo -------------------------------------------------------------------------
+say "Comprobando el Mac"
+[ "$(uname -s)" = "Darwin" ] || die "ASCV2 solo funciona en macOS."
+[ "$(uname -m)" = "arm64" ] || die "ASCV2 necesita un Mac con chip Apple (M1 o posterior)."
+MACOS="$(sw_vers -productVersion)"; MAJOR="${MACOS%%.*}"
+[ "$MAJOR" -ge 14 ] || die "Se necesita macOS 14 o superior (tienes $MACOS)."
+[ "$MAJOR" -ge 15 ] || warn "Se recomienda macOS 15 o superior (tienes $MACOS)."
+ok "$(sysctl -n machdep.cpu.brand_string) · macOS $MACOS · $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
+
+# 2. Destino -------------------------------------------------------------------------
+say "Elige dónde instalar"
+if [ -n "${ASCV2_DESTINO:-}" ]; then
+  DEST="$ASCV2_DESTINO"
+else
+  DEST="$(osascript -e 'POSIX path of (choose folder with prompt "Elige tu disco Thunderbolt (o una carpeta dentro de él). ASCV2 se instalará en una carpeta «ASCV2»." default location (POSIX file "/Volumes"))' 2>/dev/null)" || die "Instalación cancelada."
+fi
+DEST="${DEST%/}"
+if [ "$(basename "$DEST")" = "ASCV2" ]; then ROOT="$DEST"; else ROOT="$DEST/ASCV2"; fi
+ok "Destino: $ROOT"
+
+MOUNT="$(df "$DEST" | tail -1 | awk '{for(i=9;i<=NF;i++) printf "%s%s",$i,(i<NF?" ":"")}')"
+[ -n "$MOUNT" ] || MOUNT="/"
+FS="$(diskutil info -plist "$MOUNT" 2>/dev/null | plutil -extract FilesystemType raw - 2>/dev/null || echo "?")"
+INTERNAL="$(diskutil info -plist "$MOUNT" 2>/dev/null | plutil -extract Internal raw - 2>/dev/null || echo "?")"
+case "$FS" in
+  apfs) ok "Formato APFS" ;;
+  exfat|msdos|ntfs) die "El disco está en formato $FS. ASCV2 necesita APFS (exFAT maneja mal enlaces y permisos). Formatéalo como APFS con Utilidad de Discos (borra su contenido) y vuelve a ejecutar el instalador." ;;
+  *) ask_ok "El disco no es APFS ($FS). Se recomienda APFS. ¿Continuar de todos modos?" || die "Instalación cancelada." ;;
+esac
+if [ "$INTERNAL" = "true" ]; then
+  ask_ok "Has elegido el disco INTERNO del Mac. El plan recomienda un SSD externo Thunderbolt (los modelos ocupan de 41 a 193 GB). ¿Continuar?" || die "Instalación cancelada."
+fi
+FREE_GB=$(( $(df -k "$DEST" | tail -1 | awk '{print $4}') / 1048576 ))
+if [ "$FREE_GB" -lt 50 ]; then
+  ask_ok "Solo quedan $FREE_GB GB libres. El paquete Básico necesita unos 50 GB, el Recomendado ~145 GB y el Completo ~200 GB (más margen para vídeos). ¿Continuar?" || die "Instalación cancelada."
+fi
+ok "$FREE_GB GB libres"
+
+# 3. Estructura y código ------------------------------------------------------------------
+say "Copiando ASCV2"
+mkdir -p "$ROOT"/{runtime/bin,envs,models,projects,logs,app}
+rsync -a --delete \
+  --exclude '.venv' --exclude '__pycache__' --exclude '.ascv2_dev' --exclude '.pytest_cache' \
+  --exclude 'assets/prueba.png' \
+  "$SRC/app/" "$ROOT/app/"
+mkdir -p "$ROOT/app/docs"
+rsync -a --delete "$SRC/docs/" "$ROOT/app/docs/"
+cp "$SRC/README.md" "$ROOT/app/README.md"
+xattr -dr com.apple.quarantine "$ROOT/app" 2>/dev/null || true
+chmod +x "$ROOT/app/lanzador/"*.sh "$ROOT/app/scripts/"*.sh 2>/dev/null || true
+ok "Código copiado en $ROOT/app"
+
+export ASCV2_ROOT="$ROOT" ASCV2_APP="$ROOT/app"
+export UV_CACHE_DIR="$ROOT/runtime/uv-cache" UV_PYTHON_INSTALL_DIR="$ROOT/runtime/python" UV_PYTHON_PREFERENCE="only-managed"
+export UV_TOOL_DIR="$ROOT/runtime/uv-tools" XDG_CACHE_HOME="$ROOT/runtime/cache" HF_HOME="$ROOT/models/hf" PYTHONNOUSERSITE=1
+
+# 4. uv (versión fijada + SHA-256) ------------------------------------------------------------------
+say "Instalando uv $UV_VERSION"
+UV="$ROOT/runtime/bin/uv"
+if [ -x "$UV" ] && "$UV" --version 2>/dev/null | grep -q "$UV_VERSION"; then
+  ok "uv ya instalado"
+else
+  TMP="$(mktemp -d)"
+  curl -fL --retry 4 --retry-delay 3 -o "$TMP/$UV_ASSET" \
+    "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/$UV_ASSET" || die "No se pudo descargar uv. Comprueba la conexión a internet."
+  GOT="$(shasum -a 256 "$TMP/$UV_ASSET" | awk '{print $1}')"
+  [ "$GOT" = "$UV_SHA256" ] || die "La huella SHA-256 de uv no coincide (descarga dañada o manipulada)."
+  tar -xzf "$TMP/$UV_ASSET" -C "$TMP"
+  cp "$TMP"/uv-aarch64-apple-darwin/uv "$TMP"/uv-aarch64-apple-darwin/uvx "$ROOT/runtime/bin/"
+  chmod +x "$ROOT/runtime/bin/uv" "$ROOT/runtime/bin/uvx"
+  rm -rf "$TMP"
+  ok "uv verificado (SHA-256)"
+fi
+
+# 5. Python 3.12 autónomo + entorno principal -------------------------------------------------------
+say "Instalando Python 3.12 autónomo (python-build-standalone)"
+"$UV" python install 3.12 || die "No se pudo instalar Python 3.12."
+PY="$("$UV" python find 3.12)"
+ok "$("$PY" --version) en el disco"
+
+say "Creando el entorno principal desde uv.lock"
+"$PY" -I "$ROOT/app/lanzador/preparar_entorno.py" sync core || die "No se pudo crear el entorno principal."
+"$ROOT/envs/core/bin/python" -c 'from ascv2.setup_steps import ensure_ffmpeg; ensure_ffmpeg(log=lambda m: None)' || warn "ffmpeg se preparará al abrir ASCV2"
+ok "Entorno principal listo · ffmpeg portátil en runtime/bin"
+
+# 6. Lanzador, Spotlight y Time Machine ---------------------------------------------------------------
+say "Creando «Abrir ASCV2.app»"
+/bin/bash "$ROOT/app/lanzador/crear_app.sh" "$ROOT"
+touch "$ROOT/.metadata_never_index"
+tmutil addexclusion "$ROOT" 2>/dev/null && ok "Excluido de Time Machine" || warn "No se pudo excluir de Time Machine (hazlo desde el asistente)"
+
+cat >"$ROOT/LEEME.txt" <<'EOF'
+AI Studio Cinema V2 (ASCV2)
+===========================
+· Para abrir: doble clic en «Abrir ASCV2». Se abrirá el navegador.
+· La primera vez te guía un asistente paso a paso (no hace falta la terminal).
+· Antes de desconectar el disco: cierra ASCV2 (Ayuda → Cerrar ASCV2) y EXPULSA el disco.
+· Tus vídeos están en la carpeta «projects».
+· Documentación: carpeta app/docs (empieza por GUIA_USUARIO.md).
+EOF
+
+say "¡Instalación completada!"
+echo "  Abriendo ASCV2… (la próxima vez: doble clic en «Abrir ASCV2» dentro de $ROOT)"
+open "$ROOT/Abrir ASCV2.app" || /bin/bash "$ROOT/app/lanzador/ascv2.sh" &
+open "$ROOT" 2>/dev/null || true
+sleep 2

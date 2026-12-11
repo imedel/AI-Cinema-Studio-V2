@@ -1,0 +1,18 @@
+# Entorno del motor Wan (mlx-video): Wan2.2 TI2V-5B, FastWan (DMD 3 pasos) y Wan2.2 I2V-A14B.
+[project]
+name = "ascv2-env-wan"
+version = "1.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "mlx-video",
+    # PyTorch solo se usa para convertir los pesos oficiales (.pth) a MLX (ruta de respaldo).
+    "torch>=2.5",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
+[tool.uv.sources]
+# Versión fijada (commit) de Blaizzy/mlx-video — ver app/models.json › engine_packages
+mlx-video = { git = "https://github.com/Blaizzy/mlx-video", rev = "87db56a51758fefb748a359b90a5283bb8ba4837" }

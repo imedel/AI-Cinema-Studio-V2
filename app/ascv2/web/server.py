@@ -1,0 +1,720 @@
+"""Interfaz web local de ASCV2 (solo 127.0.0.1, en español, modo oscuro).
+
+Seguridad (servidor local):
+  * Solo escucha en 127.0.0.1: nadie fuera del Mac puede conectarse.
+  * Comprueba la cabecera Host (evita ataques de «DNS rebinding»).
+  * Toda petición que modifica algo exige la cabecera ``X-ASCV2: 1`` y, si el
+    navegador envía Origin, que sea la propia interfaz. Una web externa no puede
+    añadir esa cabecera sin una verificación previa (CORS) que este servidor no
+    concede, así que no puede lanzar acciones aunque conozca el puerto.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import socket
+import threading
+import time
+import webbrowser
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+
+from ascv2 import __version__, admin, config, downloader, envs, keychain, manifest, setup_steps, sysinfo
+from ascv2.bench import blind, decide, metrics, protocol
+from ascv2.paths import get_paths
+from ascv2.runner import GenParams, extract_last_frame, generate
+from ascv2.tasks import Task, manager
+
+STATIC = Path(__file__).parent / "static"
+MAX_UPLOAD = 60 * 1024 * 1024
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic"}
+
+app = FastAPI(title="ASCV2", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+_PORT = {"value": 7861}
+_DL_PROGRESS: dict[str, downloader.Progress] = {}
+
+
+# --- seguridad ---------------------------------------------------------------------------
+
+@app.middleware("http")
+async def local_only(request: Request, call_next):
+    host = (request.headers.get("host") or "").split(":")[0]
+    if host not in ("127.0.0.1", "localhost"):
+        return JSONResponse({"detail": "Host no permitido"}, status_code=403)
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if request.headers.get("x-ascv2") != "1":
+            return JSONResponse({"detail": "Petición no permitida"}, status_code=403)
+        origin = request.headers.get("origin")
+        if origin and origin not in (f"http://127.0.0.1:{_PORT['value']}", f"http://localhost:{_PORT['value']}"):
+            return JSONResponse({"detail": "Origen no permitido"}, status_code=403)
+    resp = await call_next(request)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["X-Frame-Options"] = "DENY"
+    return resp
+
+
+def _safe_in(base: Path, rel: str) -> Path:
+    p = (base / rel).resolve()
+    b = base.resolve()
+    if p != b and b not in p.parents:
+        raise HTTPException(400, "Ruta no válida")
+    return p
+
+
+def _task_or_404(tid: str) -> Task:
+    t = manager().get(tid)
+    if not t:
+        raise HTTPException(404, "Tarea no encontrada")
+    return t
+
+
+# --- estado general --------------------------------------------------------------------------
+
+@app.get("/api/ping")
+def ping():
+    return {"app": "ascv2", "version": __version__}
+
+
+@app.get("/api/status")
+def status():
+    cfg = config.load()
+    m = manifest.load_manifest()
+    engs = {}
+    for name, spec in manifest.engines().items():
+        engs[name] = {
+            "label": spec["label"], "available": manifest.engine_available(name),
+            "model": manifest.engine_model(name), "models": spec.get("models", []),
+            "capabilities": spec.get("capabilities", []), "presets": spec["presets"],
+            "res_multiple": spec["res_multiple"], "frame_rule": spec["frame_rule"], "fps": spec.get("fps", 24),
+            "enabled": cfg.get("engines", {}).get(name, {}).get("enabled", True),
+            "smoke_test": cfg.get("engines", {}).get(name, {}).get("smoke_test"),
+        }
+    return {
+        "version": __version__, "first_run": not config.exists() or not cfg["wizard"]["completed"],
+        "config": cfg, "engines": engs, "presets": m["presets"], "dev": manifest.dev_mode(),
+        "root": str(get_paths().root), "is_mac": sysinfo.IS_MAC,
+        "llm_installed": manifest.is_installed("prompt-llm"),
+        "active_tasks": [t.as_dict(0) for t in manager().active()],
+    }
+
+
+@app.post("/api/config")
+async def set_config(request: Request):
+    body = await request.json()
+    allowed = {"prompt_enhance", "enhance_backend", "seed_policy", "fixed_seed", "defaults", "engines"}
+    patch = {k: v for k, v in body.items() if k in allowed}
+    return config.update(patch)
+
+
+@app.post("/api/wizard")
+async def wizard(request: Request):
+    body = await request.json()
+    cfg = config.load()
+    if "step" in body:
+        cfg["wizard"]["step"] = max(1, min(int(body["step"]), 7))
+    if "package" in body:
+        if body["package"] not in manifest.packages():
+            raise HTTPException(400, "Paquete desconocido")
+        cfg["package"] = body["package"]
+        cfg["selected_models"] = manifest.package_models(body["package"], bool(body.get("with_llm")))
+        cfg["prompt_enhance"] = bool(body.get("with_llm"))
+    if "checks" in body:
+        cfg["wizard"]["checks"] = body["checks"]
+    if body.get("completed"):
+        cfg["wizard"]["completed"] = True
+        cfg["wizard"]["step"] = 7
+    config.save(cfg)
+    return cfg
+
+
+# --- sistema -----------------------------------------------------------------------------------
+
+@app.get("/api/system/checks")
+def system_checks(package: str | None = None, speed: bool = True, with_llm: bool = False):
+    req = manifest.package_size_gb(package, with_llm) if package in manifest.packages() else None
+    return sysinfo.run_checks(required_gb=req, speed_test=speed)
+
+
+@app.post("/api/system/netspeed")
+def net_speed():
+    sp = downloader.network_speed_test(keychain.get_token())
+    out = {"mb_s": sp, "packages": {}}
+    for name in manifest.packages():
+        gb = manifest.package_size_gb(name)
+        out["packages"][name] = {"size_gb": gb, "eta_min": round(gb * 1000 / sp / 60) if sp else None}
+    return out
+
+
+@app.get("/api/packages")
+def packages():
+    out = {}
+    for name, p in manifest.packages().items():
+        ids = manifest.package_models(name)
+        out[name] = {**p, "size_gb": manifest.package_size_gb(name), "size_gb_with_llm": manifest.package_size_gb(name, True),
+                     "models": [{"id": m, **manifest.model(m), "installed": manifest.is_installed(m)} for m in ids]}
+    return out
+
+
+@app.get("/api/licenses")
+def licenses(package: str | None = None, with_llm: bool = False):
+    cfg = config.load()
+    ids = manifest.package_models(package, with_llm) if package in manifest.packages() else (cfg.get("selected_models") or [])
+    used: dict[str, list[str]] = {}
+    gated = []
+    for m in ids:
+        spec = manifest.model(m)
+        used.setdefault(spec["license"], []).append(spec["label"])
+        if spec.get("gated"):
+            gated.append({"id": m, "repo": spec["repo"], "label": spec["label"]})
+    lic = manifest.licenses()
+    return {"licenses": [{"id": k, **lic.get(k, {"name": k}), "models": v,
+                          "accepted": k in cfg.get("licenses_accepted", {})} for k, v in used.items()],
+            "gated": gated, "has_token": keychain.has_token()}
+
+
+@app.post("/api/licenses/accept")
+async def accept_licenses(request: Request):
+    body = await request.json()
+    cfg = config.load()
+    for k in body.get("licenses", []):
+        if k in manifest.licenses():
+            cfg.setdefault("licenses_accepted", {})[k] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    config.save(cfg)
+    return cfg["licenses_accepted"]
+
+
+@app.get("/api/token")
+def token_status():
+    return {"has_token": keychain.has_token()}
+
+
+@app.post("/api/token")
+async def token_set(request: Request):
+    body = await request.json()
+    try:
+        keychain.set_token(body.get("token", ""))
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(400, str(e)) from e
+    return {"has_token": True}
+
+
+@app.delete("/api/token")
+def token_delete():
+    keychain.delete_token()
+    return {"has_token": False}
+
+
+@app.post("/api/admin/gpu-limit")
+async def gpu_limit(request: Request):
+    body = await request.json()
+    try:
+        mb = admin.set_gpu_wired_limit(body.get("mb"))
+    except admin.AdminError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"mb": mb}
+
+
+@app.post("/api/admin/prepare-disk")
+def prepare_disk():
+    try:
+        return admin.prepare_disk()
+    except admin.AdminError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.post("/api/admin/reveal")
+async def reveal(request: Request):
+    body = await request.json()
+    try:
+        admin.reveal_in_finder(_safe_in(get_paths().projects, body.get("job", "")))
+    except admin.AdminError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"ok": True}
+
+
+@app.post("/api/shutdown")
+def shutdown():
+    def _bye():
+        time.sleep(0.5)
+        os._exit(0)
+
+    threading.Thread(target=_bye, daemon=True).start()
+    return {"ok": True}
+
+
+@app.get("/api/envs")
+def envs_status():
+    return envs.all_status()
+
+
+# --- tareas ------------------------------------------------------------------------------------
+
+def _task_view(t: Task) -> dict:
+    d = t.as_dict()
+    if t.kind == "download":
+        d["progress"]["models"] = {m: p.as_dict() for m, p in _DL_PROGRESS.items() if m in t.progress.get("ids", [])}
+    return d
+
+
+@app.get("/api/tasks")
+def tasks(kind: str | None = None):
+    return [_task_view(t) for t in manager().list(kind)[:50]]
+
+
+@app.get("/api/tasks/{tid}")
+def task(tid: str):
+    return _task_view(_task_or_404(tid))
+
+
+@app.post("/api/tasks/{tid}/cancel")
+def task_cancel(tid: str):
+    return {"cancelled": manager().cancel(tid)}
+
+
+# --- modelos -----------------------------------------------------------------------------------
+
+@app.get("/api/models")
+def models():
+    lk = downloader.read_lock()["models"]
+    out = []
+    for mid, m in manifest.models().items():
+        e = lk.get(mid) or {}
+        out.append({"id": mid, **m, "installed": manifest.is_installed(mid), "status": e.get("status"),
+                    "commit": e.get("commit"), "installed_at": e.get("installed_at"),
+                    "size_bytes": e.get("size_bytes"), "license_info": manifest.licenses().get(m["license"])})
+    return out
+
+
+def _start_download(ids: list[str], refresh: bool = False) -> Task:
+    ids = manifest.expand_requirements(ids)
+    for t in manager().active("download"):
+        if set(ids) & set(t.progress.get("ids", [])):
+            return t
+
+    def run(task: Task):
+        task.update(ids=ids)
+        for mid in ids:
+            if task.cancel.is_set():
+                return None
+            if manifest.is_installed(mid) and not refresh:
+                prog = downloader.Progress(mid, state="done", message="Ya instalado")
+                _DL_PROGRESS[mid] = prog
+                continue
+            prog = downloader.Progress(mid)
+            _DL_PROGRESS[mid] = prog
+            task.update(message=f"Descargando {manifest.model(mid)['label']}…", current=mid)
+            try:
+                downloader.download_model(mid, prog, task.cancel, refresh=refresh)
+            except downloader.Cancelled:
+                prog.state = "cancelled"
+                return None
+            except Exception as e:
+                prog.state = "error"
+                prog.message = str(e)
+                raise
+        task.update(message="Descargas completadas y verificadas")
+        return {"ids": ids}
+
+    return manager().submit("download", f"Descarga de {len(ids)} modelo(s)", run, lane="io")
+
+
+@app.post("/api/models/download")
+async def models_download(request: Request):
+    body = await request.json()
+    ids = body.get("ids") or []
+    if body.get("package"):
+        ids = manifest.package_models(body["package"], bool(body.get("with_llm")))
+    if not ids:
+        raise HTTPException(400, "No hay modelos seleccionados")
+    for m in ids:
+        manifest.model(m)
+    return _task_view(_start_download(ids, bool(body.get("refresh"))))
+
+
+@app.post("/api/models/{mid}/verify")
+def models_verify(mid: str):
+    manifest.model(mid)
+
+    def run(task: Task):
+        bad = downloader.verify_model(mid, task.cancel, on_file=lambda f: task.update(message=f"Verificando {f}…"))
+        if bad:
+            downloader.update_lock_entry(mid, status="corrupt")
+            raise RuntimeError(f"Ficheros dañados: {', '.join(bad)}. Pulsa Descargar para repararlos.")
+        task.update(message="Todo correcto")
+        return {"ok": True}
+
+    return _task_view(manager().submit("verify", f"Verificar {mid}", run, lane="io"))
+
+
+@app.delete("/api/models/{mid}")
+def models_delete(mid: str):
+    manifest.model(mid)
+    if manager().active("download") or manager().active("generate"):
+        raise HTTPException(409, "Espera a que terminen las descargas y generaciones en curso")
+    return {"freed_bytes": downloader.remove_model(mid)}
+
+
+@app.post("/api/prepare")
+async def prepare(request: Request):
+    body = await request.json()
+    ids = body.get("ids") or config.load().get("selected_models") or \
+        [m for m in manifest.models() if manifest.lock()["models"].get(m)]
+
+    def run(task: Task):
+        task.update(ids=ids)
+        return setup_steps.prepare(ids, log=lambda s: task.update(log=s, message=s[:120] if s.startswith("—") else None),
+                                   cancel=task.cancel)
+
+    return _task_view(manager().submit("prepare", "Preparación de motores", run, lane="gpu"))
+
+
+@app.post("/api/smoke")
+async def smoke(request: Request):
+    body = await request.json()
+    engines = body.get("engines") or setup_steps.installed_engines()
+
+    def run(task: Task):
+        results = {}
+        for i, e in enumerate(engines, 1):
+            if task.cancel.is_set():
+                break
+            task.update(message=f"Probando {manifest.engine(e)['label']} ({i}/{len(engines)})…", engine=e,
+                        step=None, total=None)
+            results[e] = setup_steps.smoke_test(e, lambda d: task.update(**{k: v for k, v in d.items() if k != "trace"}),
+                                                task.cancel)
+            task.update(results=results)
+        return results
+
+    return _task_view(manager().submit("smoke", "Prueba automática", run, lane="gpu"))
+
+
+# --- imágenes y generación --------------------------------------------------------------------
+
+def _uploads() -> Path:
+    d = get_paths().projects / "_subidas"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+async def _save_upload(file: UploadFile, dest_dir: Path, name: str | None = None) -> Path:
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in IMAGE_EXTS:
+        raise HTTPException(400, "Formato no admitido: usa PNG, JPG, WEBP, TIFF o HEIC")
+    data = await file.read()
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(400, "La imagen supera 60 MB")
+    digest = hashlib.sha256(data).hexdigest()[:16]
+    dest = dest_dir / f"{name or digest}{ext}"
+    dest.write_bytes(data)
+    try:
+        with Image.open(dest) as im:
+            im.verify()
+    except Exception as e:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(400, "El archivo no es una imagen válida") from e
+    return dest
+
+
+@app.post("/api/upload")
+async def upload(file: UploadFile = File(...)):
+    p = await _save_upload(file, _uploads())
+    with Image.open(p) as im:
+        w, h = im.size
+    return {"upload": p.name, "url": f"/files/_subidas/{p.name}", "width": w, "height": h}
+
+
+def _upload_path(name: str | None) -> Path | None:
+    if not name:
+        return None
+    p = _safe_in(_uploads(), name)
+    if not p.exists():
+        raise HTTPException(400, "La imagen ya no existe: súbela de nuevo")
+    return p
+
+
+@app.post("/api/generate")
+async def api_generate(request: Request):
+    b = await request.json()
+    img = _upload_path(b.get("upload"))
+    if img is None:
+        raise HTTPException(400, "Elige una imagen")
+    if not (b.get("prompt") or "").strip():
+        raise HTTPException(400, "Escribe qué quieres que pase en el vídeo")
+    cfg = config.load()
+    seed = b.get("seed")
+    if seed in ("", None):
+        seed = cfg["fixed_seed"] if cfg.get("seed_policy") == "fixed" else None
+
+    def _num(v, f=int):
+        return None if v in ("", None) else f(v)
+
+    guide = b.get("guide_scale")
+    try:
+        guide = None if guide in ("", None) else float(guide)
+    except (TypeError, ValueError):
+        guide = str(guide)
+    p = GenParams(image=str(img), prompt=b["prompt"], engine=b.get("engine") or None, preset=b.get("preset", "draft"),
+                  model_id=b.get("model") or None, width=_num(b.get("width")), height=_num(b.get("height")),
+                  frames=_num(b.get("frames")), steps=_num(b.get("steps")), guide_scale=guide,
+                  seed=_num(seed), negative_prompt=b.get("negative_prompt") or None, fit_mode=b.get("fit_mode", "auto"),
+                  enhance=bool(b.get("enhance")), enhance_backend=cfg.get("enhance_backend", "auto"),
+                  end_image=str(_upload_path(b.get("end_upload"))) if b.get("end_upload") else None,
+                  mode=b.get("mode") or None, low_ram=b.get("low_ram"))
+
+    def run(task: Task):
+        return generate(p, lambda d: task.update(**d), task.cancel)
+
+    title = f"{(b.get('engine') or b.get('preset', 'draft'))}: {b['prompt'][:50]}"
+    return _task_view(manager().submit("generate", title, run, lane="gpu"))
+
+
+@app.post("/api/enhance")
+async def api_enhance(request: Request):
+    b = await request.json()
+    from ascv2.enhance import enhance
+
+    text, info = enhance(b.get("prompt", ""), config.load().get("enhance_backend", "auto"))
+    return {"prompt": text, "info": info}
+
+
+# --- proyectos ---------------------------------------------------------------------------------
+
+def _job_entry(vjson: Path) -> dict | None:
+    t = config.read_json(vjson)
+    if not t:
+        return None
+    rel = vjson.parent.relative_to(get_paths().projects)
+    return {
+        "job": str(rel), "created_at": t.get("created_at"), "engine": t.get("engine"), "preset": t.get("preset"),
+        "prompt": (t.get("prompt") or {}).get("original"), "prompt_used": (t.get("prompt") or {}).get("used"),
+        "seed": (t.get("params") or {}).get("seed"),
+        "size": f"{t['params']['width']}×{t['params']['height']}" if t.get("params") else "",
+        "frames": (t.get("params") or {}).get("frames"), "time_s": (t.get("timing") or {}).get("total_s"),
+        "peak_memory_bytes": (t.get("memory") or {}).get("peak_footprint_bytes") or (t.get("memory") or {}).get("max_rss_bytes"),
+        "pressure_max": (t.get("memory") or {}).get("pressure_max"),
+        "video_url": f"/files/{rel}/{t['output']['file']}", "json_url": f"/files/{rel}/video.json",
+        "image_url": f"/files/{rel}/{t['input_image']['prepared_file']}",
+        "comparison": t.get("comparison_with_original"), "has_audio": (t.get("output") or {}).get("has_audio"),
+    }
+
+
+@app.get("/api/projects")
+def projects(limit: int = 200, include_bench: bool = False):
+    root = get_paths().projects
+    if not root.exists():
+        return []
+    files = [p for p in root.glob("**/video.json")
+             if include_bench or "benchmark" not in p.relative_to(root).parts[:1]]
+    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return [e for e in (_job_entry(f) for f in files[:limit]) if e]
+
+
+@app.delete("/api/projects/{job:path}")
+def project_delete(job: str):
+    p = _safe_in(get_paths().projects, job)
+    if not (p / "video.json").exists():
+        raise HTTPException(404, "No encontrado")
+    shutil.rmtree(p)
+    return {"deleted": job}
+
+
+@app.post("/api/projects/regenerate")
+async def project_regenerate(request: Request):
+    b = await request.json()
+    trace = _safe_in(get_paths().projects, b.get("job", "")) / "video.json"
+    if not trace.exists():
+        raise HTTPException(404, "No encontrado")
+    from ascv2.runner import regenerate
+
+    def run(task: Task):
+        return regenerate(trace, lambda d: task.update(**d), task.cancel)
+
+    return _task_view(manager().submit("generate", f"Regenerar {b.get('job')}", run, lane="gpu"))
+
+
+@app.post("/api/projects/lastframe")
+async def project_lastframe(request: Request):
+    b = await request.json()
+    job = _safe_in(get_paths().projects, b.get("job", ""))
+    t = config.read_json(job / "video.json")
+    if not t:
+        raise HTTPException(404, "No encontrado")
+    name = f"ultimo_{hashlib.sha256(str(job).encode()).hexdigest()[:12]}.png"
+    out = extract_last_frame(job / t["output"]["file"], _uploads() / name)
+    with Image.open(out) as im:
+        w, h = im.size
+    return {"upload": out.name, "url": f"/files/_subidas/{out.name}", "width": w, "height": h,
+            "prompt": t["prompt"]["original"]}
+
+
+# --- evaluación (Etapa 5) ----------------------------------------------------------------------
+
+@app.get("/api/bench")
+def bench_status():
+    protocol.init_testset()
+    return {"testset": protocol.testset_status(), "runs": protocol.list_runs(),
+            "matrix_default": protocol.default_matrix(),
+            "available_engines": setup_steps.installed_engines(), "seeds": protocol.protocol()["seeds"]}
+
+
+@app.post("/api/bench/image")
+async def bench_image(item: str = Form(...), file: UploadFile = File(...)):
+    ids = {it["id"] for it in protocol.protocol()["items"]}
+    if item not in ids:
+        raise HTTPException(400, "Elemento desconocido")
+    d = protocol.init_testset()
+    for old in d.glob(f"{item}.*"):
+        if old.suffix.lower() in protocol.IMAGE_EXTS:
+            old.unlink()
+    p = await _save_upload(file, d, name=item)
+    return {"image": p.name}
+
+
+@app.post("/api/bench/plan")
+async def bench_plan(request: Request):
+    b = await request.json()
+    runs = protocol.plan(b.get("matrix"), b.get("seeds"), b.get("kinds"), b.get("items"))
+    return {"count": len(runs), "runs": runs[:300]}
+
+
+@app.post("/api/bench/run")
+async def bench_run(request: Request):
+    b = await request.json()
+    if b.get("run"):
+        run_dir = _safe_in(protocol.runs_dir(), b["run"])
+    else:
+        runs = protocol.plan(b.get("matrix"), b.get("seeds"), b.get("kinds"), b.get("items"))
+        if not runs:
+            raise HTTPException(400, "No hay nada que generar: sube las imágenes y comprueba que hay motores instalados.")
+        run_dir = protocol.create_run(runs, b.get("name") or None)
+
+    def run(task: Task):
+        task.update(run=run_dir.name)
+        return protocol.execute(run_dir, lambda d: task.update(**{k: v for k, v in d.items() if k != "trace"}),
+                                task.cancel)
+
+    return _task_view(manager().submit("bench", f"Evaluación {run_dir.name}", run, lane="gpu"))
+
+
+@app.post("/api/bench/metrics")
+async def bench_metrics(request: Request):
+    b = await request.json()
+    run_dir = _safe_in(protocol.runs_dir(), b.get("run", ""))
+
+    def run(task: Task):
+        task.update(run=run_dir.name)
+        return metrics.compute(run_dir, lambda d: task.update(**d), task.cancel)
+
+    return _task_view(manager().submit("metrics", f"Métricas {run_dir.name}", run, lane="gpu"))
+
+
+@app.get("/api/bench/blind")
+def bench_blind(run: str, rater: str):
+    run_dir = _safe_in(protocol.runs_dir(), run)
+    if not rater.strip():
+        raise HTTPException(400, "Indica tu nombre")
+    return blind.queue_for(run_dir, rater)
+
+
+@app.post("/api/bench/rate")
+async def bench_rate(request: Request):
+    b = await request.json()
+    run_dir = _safe_in(protocol.runs_dir(), b.get("run", ""))
+    try:
+        return blind.rate(run_dir, b.get("rater", ""), b.get("anon", ""), int(b.get("adherence", 0)),
+                          int(b.get("quality", 0)), b.get("notes", ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.post("/api/bench/report")
+async def bench_report(request: Request):
+    b = await request.json()
+    run_dir = _safe_in(protocol.runs_dir(), b.get("run", ""))
+    res = decide.report(run_dir)
+    res["markdown"] = (run_dir / "informe.md").read_text(encoding="utf-8")
+    res["csv_url"] = f"/files/benchmark/runs/{run_dir.name}/tabla.csv"
+    res["md_url"] = f"/files/benchmark/runs/{run_dir.name}/informe.md"
+    if b.get("apply"):
+        dd = res["decision"]
+        res["defaults"] = protocol.set_defaults((dd.get("draft") or {}).get("engine"),
+                                                (dd.get("final") or {}).get("engine"))
+    return res
+
+
+# --- estáticos ---------------------------------------------------------------------------------
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+def _mount_files() -> None:
+    projects_dir = get_paths().projects
+    projects_dir.mkdir(parents=True, exist_ok=True)
+    if not any(getattr(r, "path", None) == "/files" for r in app.routes):
+        app.mount("/files", StaticFiles(directory=projects_dir), name="files")
+
+
+def _port_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def _already_running(port: int) -> bool:
+    import httpx
+
+    try:
+        r = httpx.get(f"http://127.0.0.1:{port}/api/ping", timeout=1.5)
+        return r.status_code == 200 and r.json().get("app") == "ascv2"
+    except Exception:
+        return False
+
+
+def serve(port: int | None = None, open_browser: bool = True) -> None:
+    import uvicorn
+
+    paths = get_paths()
+    paths.ensure()
+    port = port or int(config.load().get("port", 7861))
+    if _already_running(port):
+        if open_browser:
+            webbrowser.open(f"http://127.0.0.1:{port}/")
+        print(f"ASCV2 ya está abierto en http://127.0.0.1:{port}/")
+        return
+    while not _port_free(port):
+        port += 1
+    _PORT["value"] = port
+    _mount_files()
+    try:
+        from .. import setup_steps
+
+        setup_steps.ensure_ffmpeg(log=lambda _m: None)
+    except Exception as exc:  # noqa: BLE001 - no impide arrancar la interfaz
+        print(f"Aviso: no se pudo preparar ffmpeg ({exc})")
+    url = f"http://127.0.0.1:{port}/"
+    print(f"ASCV2 {__version__} en {url}  (Ctrl+C para cerrar)")
+    if open_browser:
+        threading.Timer(1.2, lambda: webbrowser.open(url)).start()
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning", access_log=False)
+
+
+def create_test_app() -> Any:
+    """Para las pruebas automáticas."""
+    _mount_files()
+    return app
