@@ -37,7 +37,7 @@ la instalación y las descargas.
    - instala un **Python 3.12 autónomo** *dentro del disco* (python-build-standalone);
    - crea el entorno principal desde `uv.lock` (versiones exactas, reproducible);
    - crea **«Abrir ASCV2.app»** en el propio disco (sin cuarentena), lo excluye de Time Machine y de
-     Spotlight, y abre la app.
+     Spotlight, abre la app y **comprueba que la interfaz responde** (si no, muestra el error).
 4. En el navegador se abre el **asistente de 7 pasos** (semáforo del equipo → paquete
    Básico/Recomendado/Completo → licencias y token de Hugging Face en el Llavero → descargas
    reanudables y verificadas → preparación → prueba automática → listo).
@@ -49,7 +49,8 @@ Estructura en el disco (sección 4 del plan):
 
 ```
 ASCV2/
-├── Abrir ASCV2.app      lanzador (se crea en el disco, rutas relativas)
+├── Abrir ASCV2.app      lanzador (applet que permanece en el Dock; Salir = cerrar ASCV2)
+├── Diagnóstico ASCV2.command   arranca en Terminal mostrando cualquier error
 ├── runtime/             uv, Python 3.12, ffmpeg, cachés
 ├── envs/                core · wan · ltx · enhance · eval  (se autorreparan desde uv.lock)
 ├── models/              pesos + models.lock.json (commit fijado + SHA-256 por archivo)

@@ -8,7 +8,7 @@
 | Reproducible | Cada entorno se instala desde su `uv.lock` (`uv sync --frozen`). Los modelos se fijan a un **commit** de Hugging Face y se verifican con **SHA-256** (archivos LFS) o SHA-1 git (resto) → `models/models.lock.json`. El código de los motores se fija por commit (`engine_packages` en `models.json`). |
 | Autorreparable | `envs/<env>/.ascv2_stamp.json` guarda la ruta y el hash del lock. Si el disco cambia de punto de montaje o cambia el lock, el entorno se recrea (primero `--offline` desde la caché de uv del disco). |
 | Aislamiento de dependencias | Un entorno por familia de motor (`core`, `wan`, `ltx`, `enhance`, `eval`): mlx-video y ltx-2-mlx fijan versiones de MLX distintas y el entorno de métricas necesita PyTorch. |
-| Sin terminal para el usuario | Instalador `.command`, lanzador `.app`, interfaz web en español, asistente. El lanzador arranca el servidor separado y termina: cada doble clic vuelve a abrir el navegador si ASCV2 ya está en marcha. |
+| Sin terminal para el usuario | Instalador `.command`, lanzador `.app`, interfaz web en español, asistente. «Abrir ASCV2.app» es un applet AppleScript que **permanece abierto** (icono en el Dock) mientras el servidor vive como proceso hijo del lanzador: un doble clic con ASCV2 ya abierto solo reabre el navegador; *Salir* apaga el servidor (`ascv2.sh cerrar`); si se apaga desde la web, el applet se cierra solo (`ascv2.sh estado` cada 5 s). El servidor nunca se separa (`nohup`): launchd mata el grupo de procesos de una app cuando su proceso principal termina. |
 | Trazabilidad | `video.json` por vídeo (sección 4). |
 | Seguridad | Servidor solo en `127.0.0.1`; middleware que rechaza `Host` ajenos (anti DNS-rebinding), exige cabecera `X-ASCV2` y `Origin` local en peticiones que modifican (anti CSRF); rutas validadas contra *path traversal*; subidas verificadas con Pillow y limitadas a 60 MB; token de HF en el Llavero (`keyring`); comandos guardados con `${ASCV2_ROOT}` en vez de rutas absolutas; las operaciones que escriben en disco (prueba de velocidad) o piden contraseña solo por POST; las esperas largas (diálogo de administrador, LLM) fuera del bucle de eventos. |
 
@@ -16,7 +16,7 @@
 
 ```
 app/
-├── lanzador/        ascv2.sh (arranque y autorreparación) · preparar_entorno.py (solo stdlib) · crear_app.sh
+├── lanzador/        ascv2.sh (arranque, autorreparación, `estado`, `cerrar`) · preparar_entorno.py (solo stdlib) · crear_app.sh
 ├── ascv2/
 │   ├── paths.py         estructura de carpetas y variables de entorno
 │   ├── config.py        config.json (escritura atómica)

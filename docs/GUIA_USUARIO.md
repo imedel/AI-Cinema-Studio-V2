@@ -8,7 +8,11 @@ Esta guía no requiere usar la terminal. Para la referencia técnica ver [ARQUIT
   navegador en `http://127.0.0.1:7861` (solo tu Mac puede acceder; no se expone a la red).
 - La primera vez en otro Mac, o si el disco se monta con otro nombre, la app **se repara sola**
   (1–2 min) recreando el entorno desde `uv.lock`; no se vuelven a descargar modelos.
-- **Cerrar:** *Ayuda → Cerrar ASCV2*. Después **expulsa el disco** antes de desconectarlo.
+- Mientras ASCV2 está abierto verás su **icono en el Dock**. Si cierras la pestaña del navegador,
+  haz clic en ese icono (o doble clic otra vez en «Abrir ASCV2») para volver.
+- **Cerrar:** clic derecho en el icono del Dock → **Salir**, o *Ayuda → Cerrar ASCV2* en la web.
+  Después **expulsa el disco** antes de desconectarlo.
+- **¿No se abre?** Doble clic en **«Diagnóstico ASCV2»**: arranca en Terminal y muestra el error.
 
 ## 2. Asistente de primer arranque (7 pasos)
 

@@ -125,15 +125,37 @@ tmutil addexclusion "$ROOT" 2>/dev/null && ok "Excluido de Time Machine" || warn
 cat >"$ROOT/LEEME.txt" <<'EOF'
 AI Studio Cinema V2 (ASCV2)
 ===========================
-· Para abrir: doble clic en «Abrir ASCV2». Se abrirá el navegador.
+· Para abrir: doble clic en «Abrir ASCV2». Se abrirá el navegador en http://127.0.0.1:7861
+· Mientras ASCV2 está abierto verás su icono en el Dock. Para cerrarlo: clic derecho en
+  el icono → Salir (o, en la web, Ayuda → Cerrar ASCV2).
 · La primera vez te guía un asistente paso a paso (no hace falta la terminal).
-· Antes de desconectar el disco: cierra ASCV2 (Ayuda → Cerrar ASCV2) y EXPULSA el disco.
+· ¿No se abre? Doble clic en «Diagnóstico ASCV2»: arranca en Terminal y muestra el error.
+  Registros: carpeta logs (lanzador.log y servidor.log).
+· Antes de desconectar el disco: cierra ASCV2 y EXPULSA el disco.
 · Tus vídeos están en la carpeta «projects».
 · Documentación: carpeta app/docs (empieza por GUIA_USUARIO.md).
 EOF
 
-say "¡Instalación completada!"
-echo "  Abriendo ASCV2… (la próxima vez: doble clic en «Abrir ASCV2» dentro de $ROOT)"
-open "$ROOT/Abrir ASCV2.app" || /bin/bash "$ROOT/app/lanzador/ascv2.sh" &
+say "¡Instalación completada! Abriendo ASCV2…"
 open "$ROOT" 2>/dev/null || true
-sleep 2
+open "$ROOT/Abrir ASCV2.app" 2>/dev/null || warn "No se pudo abrir «Abrir ASCV2.app»"
+
+# Comprobación final: esperar a que la interfaz responda (hasta ~3 min la primera vez).
+ESTADO="parado"
+for i in $(seq 1 90); do
+  sleep 2
+  ESTADO="$(/bin/bash "$ROOT/app/lanzador/ascv2.sh" estado 2>/dev/null)"
+  [ "$ESTADO" = "abierto" ] && break
+  [ "$ESTADO" = "parado" ] && [ "$i" -ge 5 ] && break
+done
+if [ "$ESTADO" = "abierto" ]; then
+  PUERTO="$(cat "$ROOT/runtime/servidor.port" 2>/dev/null || echo 7861)"
+  ok "ASCV2 está abierto en http://127.0.0.1:$PUERTO/ (si el navegador no se abrió, copia esa dirección)"
+  echo "  La próxima vez: doble clic en «Abrir ASCV2» dentro de $ROOT"
+else
+  warn "ASCV2 no ha respondido (estado: $ESTADO). Últimas líneas de los registros:"
+  echo "----- logs/lanzador.log -----"; tail -n 25 "$ROOT/logs/lanzador.log" 2>/dev/null || echo "(vacío)"
+  echo "----- logs/servidor.log -----"; tail -n 25 "$ROOT/logs/servidor.log" 2>/dev/null || echo "(vacío)"
+  echo
+  echo "  Abre «Diagnóstico ASCV2» (en $ROOT): arranca ASCV2 en Terminal y muestra el error."
+fi

@@ -1,5 +1,17 @@
 # Cambios
 
+## 1.0.1 · Corrección del arranque (2026-12-11)
+
+- **«Abrir ASCV2» no arrancaba la interfaz** (`127.0.0.1:7861` no respondía). Causa: el lanzador
+  separaba el servidor con `nohup … &` y terminaba; al acabar el proceso principal de una app,
+  launchd mata el resto de su grupo de procesos, servidor incluido. Ahora el servidor es hijo del
+  lanzador y «Abrir ASCV2.app» es un applet AppleScript que permanece abierto (Dock): reabrir →
+  navegador; Salir → apagado ordenado; apagado desde la web → el applet se cierra solo.
+- `ascv2.sh estado|cerrar`; el servidor escribe `runtime/servidor.pid` y `runtime/servidor.port`.
+- Nuevo «Diagnóstico ASCV2.command» (arranque en Terminal con el error en pantalla).
+- El instalador espera a que la interfaz responda y, si no, muestra las últimas líneas de los registros.
+- Errores de arranque del servidor ahora avisan con una alerta y quedan en `logs/servidor.log`.
+
 ## 1.0.0 · Fase 1 completa (2026-12-11)
 
 - Etapa 0 · Instalación portátil en disco Thunderbolt APFS: instalador `.command`, uv 0.11.32 con

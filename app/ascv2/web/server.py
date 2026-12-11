@@ -257,6 +257,7 @@ async def reveal(request: Request):
 def shutdown():
     def _bye():
         time.sleep(0.5)
+        _remove_run_files(_RUN_FILES)
         os._exit(0)
 
     threading.Thread(target=_bye, daemon=True).start()
@@ -755,7 +756,35 @@ def serve(port: int | None = None, open_browser: bool = True) -> None:
     print(f"ASCV2 {__version__} en {url}  (Ctrl+C para cerrar)")
     if open_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning", access_log=False)
+    # El lanzador (ascv2.sh estado/cerrar) y «Abrir ASCV2.app» leen estos ficheros.
+    _RUN_FILES[:] = _write_run_files(paths.runtime, port)
+    try:
+        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning", access_log=False)
+    finally:
+        _remove_run_files(_RUN_FILES)
+
+
+_RUN_FILES: list[Path] = []
+
+
+def _write_run_files(runtime: Path, port: int) -> list[Path]:
+    runtime.mkdir(parents=True, exist_ok=True)
+    files = [(runtime / "servidor.pid", str(os.getpid())), (runtime / "servidor.port", str(port))]
+    for f, value in files:
+        try:
+            f.write_text(value + "\n", encoding="utf-8")
+        except OSError as exc:
+            print(f"Aviso: no se pudo escribir {f} ({exc})")
+    return [f for f, _ in files]
+
+
+def _remove_run_files(files: list[Path]) -> None:
+    for f in files:
+        try:
+            if f.read_text(encoding="utf-8").strip() in (str(os.getpid()), str(_PORT["value"])):
+                f.unlink()
+        except OSError:
+            pass
 
 
 def create_test_app() -> Any:
