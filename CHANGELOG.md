@@ -14,5 +14,12 @@
 - Etapa 5 · Protocolo de evaluación: conjunto de 10 casos, ejecución reanudable, métricas
   VBench/VBench++ (DINOv2, CLIP, parpadeo, suavidad y grado de movimiento aproximados), evaluación
   ciega, regla de decisión e informe.
+- Revisión de código (subagente) y correcciones: reparación real de modelos dañados (antes se
+  reutilizaba el blob dañado), conversión automática de `wan5b-q4-conv`, endpoints largos fuera del
+  bucle de eventos, segundo doble clic en «Abrir ASCV2» reabre el navegador, imágenes de evaluación
+  normalizadas a PNG, descargas de paquetes solapadas, fotograma final oculto, línea del motor en
+  vivo, tokenizador umT5 local y fijado, tamaño de fotos cuadradas, LTX-2.3 solo destilado, nombres de
+  evaluación validados, Spotlight según `mdutil`, prueba de velocidad solo por POST, plantilla de
+  prompts por palabras completas, estado de tareas seguro entre hilos.
 - Etapa 6 · Documentación, pruebas automáticas (pytest) y preparación para fases futuras
   (encadenado por último fotograma, audio, escalado, firma).

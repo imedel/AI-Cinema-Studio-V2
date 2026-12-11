@@ -15,6 +15,11 @@ from ascv2.paths import get_paths
 WAN_MODULE = "mlx_video.models.wan_2.generate"
 
 
+def _wan_runner() -> str:
+    # Envoltorio que ejecuta WAN_MODULE con el tokenizador umT5 local (sin red, commit fijado)
+    return str(get_paths().engine_scripts / "wan_run.py")
+
+
 def _wan_args(req: GenRequest) -> list[str]:
     if req.model_dir is None:
         raise ValueError("Falta la carpeta del modelo")
@@ -45,7 +50,7 @@ class Wan5BEngine(Engine):
     env = "wan"
 
     def command(self, req: GenRequest) -> list[str]:
-        return [self.python(), "-m", WAN_MODULE, *_wan_args(req)]
+        return [self.python(), _wan_runner(), *_wan_args(req)]
 
 
 class FastWanEngine(Engine):
@@ -68,4 +73,4 @@ class Wan14BEngine(Engine):
 
     def command(self, req: GenRequest) -> list[str]:
         req.extra.setdefault("trim_first_frames", 1)  # recomendado por mlx-video para 14B
-        return [self.python(), "-m", WAN_MODULE, *_wan_args(req)]
+        return [self.python(), _wan_runner(), *_wan_args(req)]

@@ -170,6 +170,9 @@ def cmd_models(a) -> int:
         for mid in ids:
             bad = downloader.verify_model(mid, on_file=lambda f: print(f"  verificando {f}"))
             print(f"{'✓' if not bad else '✗'} {mid}: {'correcto' if not bad else 'fallan ' + ', '.join(bad)}")
+            if bad and manifest.installed_entry(mid) is not None or bad and downloader.read_lock()["models"].get(mid):
+                downloader.mark_corrupt(mid, bad)
+                print(f"  → repáralo con: ascv2 models download {mid}")
             bad_all += len(bad)
         return 1 if bad_all else 0
     if a.action == "remove":

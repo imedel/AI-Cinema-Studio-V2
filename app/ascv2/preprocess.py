@@ -47,8 +47,9 @@ def target_size(img_w: int, img_h: int, base_w: int, base_h: int, multiple: int)
         base_w, base_h = base_h, base_w
     ar = img_w / img_h
     if 0.95 <= ar <= 1.05:
+        # Hacia abajo: el área no debe superar la del preset (máx. del modelo, p. ej. 1280×704 en Wan 5B)
         side = math.sqrt(base_w * base_h)
-        s = snap(side, multiple)
+        s = max(int(side // multiple) * multiple, multiple)
         return s, s
     if ar < 1:
         return snap(base_h, multiple), snap(base_w, multiple)

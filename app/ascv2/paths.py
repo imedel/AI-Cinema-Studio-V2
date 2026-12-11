@@ -130,9 +130,8 @@ class Paths:
             XDG_CACHE_HOME=str(self.runtime / "cache"),
             TORCH_HOME=str(self.models / "torch"),
             MPLCONFIGDIR=str(self.runtime / "cache" / "matplotlib"),
+            ASCV2_UMT5_DIR=str(self.model_dir("umt5-tokenizer")),
             PYTHONNOUSERSITE="1",
-            # Evita que PyTorch-MPS reserve más memoria de la que hay (24 GB).
-            PYTORCH_MPS_HIGH_WATERMARK_RATIO=env.get("PYTORCH_MPS_HIGH_WATERMARK_RATIO", "0.0"),
         )
         env["PATH"] = os.pathsep.join([str(self.runtime_bin), env.get("PATH", "/usr/bin:/bin")])
         return env

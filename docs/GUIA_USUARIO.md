@@ -44,7 +44,7 @@ Puedes volver a abrir el asistente desde *Gestor de modelos*.
 4. *Opciones avanzadas*: motor, semilla, resolución, fotogramas, pasos, guía, prompt negativo,
    ajuste de la imagen (*auto*: recorta si la proporción difiere < 20 %, si no rellena con fondo
    desenfocado). Con LTX: **fotograma final** opcional.
-5. **Animar.** Verás el avance paso a paso y el tiempo. Puedes cancelar.
+5. **Generar vídeo.** Verás el avance paso a paso y el tiempo. Puedes cancelar.
 
 Resultado: reproducir, descargar, ver el JSON de trazabilidad, **continuar desde el último fotograma**
 (encadenar planos), **regenerar** (repite con la misma semilla y comprueba si sale idéntico) y

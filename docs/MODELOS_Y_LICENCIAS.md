@@ -13,6 +13,7 @@ que queda registrado en `models/models.lock.json` junto con el SHA-256 de cada a
 | ltx25-q8 | `dgrauet/ltx-2.5-mlx-q8` (*acceso restringido*) | 74,7 GB | ltx | LTX-2 Community | Recomendado |
 | wan14b-q4 | `SceneWorks/wan2.2-i2v-a14b-mlx` (carpeta `q4`) | 28,6 GB | wan14b | Apache 2.0 | Completo |
 | ltx23-q4 | `dgrauet/ltx-2.3-mlx-q4` | 20,7 GB | ltx (respaldo) | LTX-2 Community | Completo |
+| umt5-tokenizer | `google/umt5-xxl` (solo ficheros del tokenizador) | 0,02 GB | tokenizador de texto de todos los Wan | Apache 2.0 | automático |
 | gemma3-12b-4bit | `mlx-community/gemma-3-12b-it-4bit` | 8,1 GB | codificador de texto de LTX-2.3 | Gemma | Completo |
 | wan5b-q4-conv | `Wan-AI/Wan2.2-TI2V-5B` → conversión local q4 | 34,2 GB descarga | wan5b (respaldo) | Apache 2.0 | oculto |
 | prompt-llm | `mlx-community/Qwen3-4B-Instruct-2507-4bit` | 2,3 GB | mejora de prompt | Apache 2.0 | opcional |
@@ -24,7 +25,7 @@ Los entornos de Python (MLX, PyTorch para métricas) suman ≈ 5–8 GB más.
 
 ## Licencias (resumen, no es asesoramiento legal)
 
-- **Apache 2.0** (Wan 2.2, FastWan, DINOv2, Qwen3): uso comercial permitido; conservar avisos al
+- **Apache 2.0** (Wan 2.2, FastWan, umT5, DINOv2, Qwen3): uso comercial permitido; conservar avisos al
   redistribuir pesos.
 - **LTX-2.x Community License** (Lightricks): gratuita, también comercial, para personas/empresas con
   **< 10 M$ de ingresos anuales**; por encima, licencia de pago. Incluye una política de usos

@@ -8,9 +8,9 @@
 | Reproducible | Cada entorno se instala desde su `uv.lock` (`uv sync --frozen`). Los modelos se fijan a un **commit** de Hugging Face y se verifican con **SHA-256** (archivos LFS) o SHA-1 git (resto) → `models/models.lock.json`. El código de los motores se fija por commit (`engine_packages` en `models.json`). |
 | Autorreparable | `envs/<env>/.ascv2_stamp.json` guarda la ruta y el hash del lock. Si el disco cambia de punto de montaje o cambia el lock, el entorno se recrea (primero `--offline` desde la caché de uv del disco). |
 | Aislamiento de dependencias | Un entorno por familia de motor (`core`, `wan`, `ltx`, `enhance`, `eval`): mlx-video y ltx-2-mlx fijan versiones de MLX distintas y el entorno de métricas necesita PyTorch. |
-| Sin terminal para el usuario | Instalador `.command`, lanzador `.app`, interfaz web en español, asistente. |
+| Sin terminal para el usuario | Instalador `.command`, lanzador `.app`, interfaz web en español, asistente. El lanzador arranca el servidor separado y termina: cada doble clic vuelve a abrir el navegador si ASCV2 ya está en marcha. |
 | Trazabilidad | `video.json` por vídeo (sección 4). |
-| Seguridad | Servidor solo en `127.0.0.1`; middleware que rechaza `Host` ajenos (anti DNS-rebinding), exige cabecera `X-ASCV2` y `Origin` local en peticiones que modifican (anti CSRF); rutas validadas contra *path traversal*; subidas verificadas con Pillow y limitadas a 60 MB; token de HF en el Llavero (`keyring`); comandos guardados con `${ASCV2_ROOT}` en vez de rutas absolutas. |
+| Seguridad | Servidor solo en `127.0.0.1`; middleware que rechaza `Host` ajenos (anti DNS-rebinding), exige cabecera `X-ASCV2` y `Origin` local en peticiones que modifican (anti CSRF); rutas validadas contra *path traversal*; subidas verificadas con Pillow y limitadas a 60 MB; token de HF en el Llavero (`keyring`); comandos guardados con `${ASCV2_ROOT}` en vez de rutas absolutas; las operaciones que escriben en disco (prueba de velocidad) o piden contraseña solo por POST; las esperas largas (diálogo de administrador, LLM) fuera del bucle de eventos. |
 
 ## 2. Componentes
 
@@ -49,14 +49,22 @@ tumba la interfaz, y se puede medir la memoria pico del proceso con `/usr/bin/ti
 
 | Motor | Ejecutable | Notas técnicas |
 |---|---|---|
-| `wan5b` | `python -m mlx_video.models.wan_2.generate` | TI2V-5B: VAE de compresión 4×16×16 → resolución múltiplo de 32 y fotogramas 4n+1; 24 fps; `--tiling` para el VAE. |
+| `wan5b` | `engine_scripts/wan_run.py` → `mlx_video.models.wan_2.generate` | TI2V-5B: VAE de compresión 4×16×16 → resolución múltiplo de 32 y fotogramas 4n+1; 24 fps; `--tiling` para el VAE. |
 | `fastwan` | `engine_scripts/fastwan_dmd.py` → mlx-video | Sustituye el planificador por uno DMD de 3 pasos (σ 1→0,757→0,522→0), CFG desactivado (guía 1). |
 | `ltx` | `envs/ltx/bin/ltx-2-mlx generate` | `--distilled` (8+3 pasos) y `--low-ram` por defecto; múltiplos de 64 y 8k+1 fotogramas; fotograma final con `--image fin.png <último> 1.0`; LTX-2.3 int4 usa Gemma-3-12B 4 bit como codificador de texto. |
-| `wan14b` | mlx-video | MoE de dos expertos (ruido alto/bajo) → guía `"3.5,3.5"`; 16 fps; se descarta el primer fotograma latente. |
+| `wan14b` | `engine_scripts/wan_run.py` → mlx-video | MoE de dos expertos (ruido alto/bajo) → guía `"3.5,3.5"`; 16 fps; se descarta el primer fotograma latente. |
 | `demo` | `ascv2.engines.demo_render` | Ken Burns determinista sin IA, solo en modo desarrollo/pruebas. |
 
+**Tokenizador sin red.** mlx-video carga `AutoTokenizer.from_pretrained("google/umt5-xxl")` desde
+internet en cada ejecución (sin revisión fijada). ASCV2 descarga una vez solo los ficheros del
+tokenizador (modelo `umt5-tokenizer`, requisito de todos los modelos Wan, commit fijado + SHA-256) y
+`engine_scripts/wan_local_tokenizer.py` redirige esa llamada a la copia local (`ASCV2_UMT5_DIR`).
+Resultado: Wan y FastWan funcionan sin conexión y de forma reproducible.
+
 Resolución: se respeta la orientación de la foto (16:9 ↔ 9:16) y el área base del preset; ver
-`preprocess.target_size`. Fotogramas: `snap_frames` (4n+1 o 8k+1).
+`preprocess.target_size`; las fotos cuadradas se redondean hacia abajo para no superar el área
+máxima del modelo (p. ej. 928×928 en Wan 5B final, cuyo máximo es 1280×704). Algunos modelos limitan
+los modos (`modes` en el manifiesto: LTX-2.3 int4 solo trae el transformer destilado). Fotogramas: `snap_frames` (4n+1 o 8k+1).
 
 ## 4. Trazabilidad (`video.json`)
 

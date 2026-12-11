@@ -59,4 +59,12 @@ if ! "$PY" -I "$APP/lanzador/preparar_entorno.py" check core >/dev/null 2>&1; th
 fi
 
 # Mantener el Mac despierto lo gestiona el servidor durante cada generación (caffeinate).
-exec "$ROOT/envs/core/bin/python" -m ascv2 serve
+if [ -t 1 ]; then
+  # Desde Terminal: en primer plano (Ctrl+C para cerrar)
+  exec "$ROOT/envs/core/bin/python" -m ascv2 serve
+fi
+# Desde «Abrir ASCV2.app»: el servidor se separa y el lanzador termina. Así cada doble clic
+# vuelve a ejecutar este script: si ASCV2 ya está abierto, `serve` solo abre el navegador.
+nohup "$ROOT/envs/core/bin/python" -m ascv2 serve >>"$ROOT/logs/servidor.log" 2>&1 </dev/null &
+disown 2>/dev/null || true
+exit 0

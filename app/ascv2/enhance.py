@@ -23,8 +23,8 @@ CAMERA_TERMS = [
     (r"\b(se )?alej\w*|\bzoom out\b|alejamiento", "slow dolly-out revealing the surroundings"),
     (r"paneo a la izquierda|gira a la izquierda|panorámica a la izquierda", "smooth pan to the left"),
     (r"paneo a la derecha|gira a la derecha|panorámica a la derecha", "smooth pan to the right"),
-    (r"sube|grúa arriba|hacia arriba", "gentle crane up"),
-    (r"baja|grúa abajo|hacia abajo", "gentle crane down"),
+    (r"(la cámara|cámara) sube|grúa arriba|hacia arriba", "gentle crane up"),
+    (r"(la cámara|cámara) baja|grúa abajo|hacia abajo", "gentle crane down"),
     (r"órbita|orbita|gira alrededor|rodea", "slow orbit around the subject"),
     (r"cámara fija|plano fijo|estática", "static locked-off camera"),
     (r"cámara en mano|handheld", "subtle handheld camera movement"),
@@ -36,7 +36,7 @@ ACTION_TERMS = [
     (r"camina\w*|anda\w*", "walks forward"),
     (r"gira la cabeza|mira hacia", "turns the head"),
     (r"saluda\w*", "waves hello"),
-    (r"r[ií]e\w*", "laughs"),
+    (r"r[ií]e|r[ií]en|riendo|carcajada\w*", "laughs"),
     (r"habla\w*", "talks"),
     (r"viento|brisa", "hair and clothes moving in the wind"),
     (r"agua|olas", "water rippling with natural motion"),
@@ -52,11 +52,16 @@ SYSTEM_PROMPT = (
 )
 
 
+def _has(pat: str, text: str) -> bool:
+    # Palabras completas: «trabaja» no es «baja», «experiencia» no es «ríe».
+    return re.search(rf"\b(?:{pat})\b", text) is not None
+
+
 def template_enhance(text: str) -> str:
     t = text.strip()
     low = t.lower()
-    cams = [en for pat, en in CAMERA_TERMS if re.search(pat, low)]
-    acts = [en for pat, en in ACTION_TERMS if re.search(pat, low)]
+    cams = [en for pat, en in CAMERA_TERMS if _has(pat, low)]
+    acts = [en for pat, en in ACTION_TERMS if _has(pat, low)]
     parts = [t.rstrip(".")]
     if acts:
         parts.append("Motion: " + ", ".join(dict.fromkeys(acts)))

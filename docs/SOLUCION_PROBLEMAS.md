@@ -10,7 +10,8 @@ Registros: `ASCV2/logs/lanzador.log` (arranque) y `log.txt` dentro de cada carpe
 | No arranca y aparece un aviso | Ver `logs/lanzador.log` | Si dice que falta `uv`, ejecuta de nuevo el instalador (no borra modelos). |
 | Descarga de LTX-2.5 falla con «acceso restringido» | No has aceptado la licencia en Hugging Face o el token no es válido | Acepta las condiciones en la página del modelo, crea un token *read* y pégalo en *Gestor de modelos → Token*. |
 | Descarga interrumpida | Red o cierre de la app | Vuelve a pulsar *Descargar*: continúa donde iba (`.part` + cabecera Range). |
-| «La huella SHA-256 no coincide» | Archivo dañado | *Verificar* lo detecta; vuelve a descargar ese modelo. |
+| «La huella SHA-256 no coincide» / *Verificar* marca ficheros dañados | Archivo dañado | Pulsa *Descargar* en ese modelo: se borran y vuelven a bajar exactamente los ficheros dañados. CLI: `ascv2 models verify ID` y `ascv2 models download ID`. |
+| Cerraste la pestaña del navegador | ASCV2 sigue abierto en segundo plano | Doble clic otra vez en «Abrir ASCV2»: abre de nuevo la interfaz. |
 | Prueba automática de Wan 5B q4 falla con error de claves/pesos | La cuantización publicada no encaja con esta versión de mlx-video | Instala el respaldo **wan5b-q4-conv** (pesos oficiales convertidos en tu Mac) desde el Gestor de modelos, o usa wan5b-q8. |
 | Presión de memoria **roja** / swap > 5 GB / el Mac va a tirones | El modelo no cabe holgado en 24 GB | Cierra apps; usa q4; baja resolución o fotogramas; con LTX deja `--low-ram`; amplía el límite de GPU (*Ajustar*) hasta reiniciar. |
 | `[METAL] Command buffer execution failed: Insufficient Memory` | Límite de memoria de GPU alcanzado | Igual que arriba; `ascv2 gpu-limit` muestra el valor sugerido. |

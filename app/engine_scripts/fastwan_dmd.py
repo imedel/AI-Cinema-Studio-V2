@@ -94,6 +94,11 @@ def main() -> int:
     dmd = cfg.get("fastwan_dmd") or {"sigmas": [1.0, 0.757, 0.522, 0.0], "renoise": True}
     shift = float(cfg.get("sample_shift", 5.0)) if warp else None
 
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from wan_local_tokenizer import install as use_local_tokenizer
+
+    use_local_tokenizer()
+
     from mlx_video.models.wan_2 import scheduler as sched_mod
     from mlx_video.models.wan_2 import generate as gen_mod
 

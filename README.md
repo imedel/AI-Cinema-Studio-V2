@@ -63,7 +63,7 @@ ASCV2/
 
 **Interfaz web** (`http://127.0.0.1:7861`, solo accesible desde tu Mac): pestañas *Estudio*,
 *Proyectos*, *Gestor de modelos*, *Evaluación* y *Ayuda*. Arrastra una foto, describe el movimiento
-(en español; hay mejora opcional del prompt), elige *Borrador* o *Final* y pulsa **Animar**.
+(en español; hay mejora opcional del prompt), elige *Borrador* o *Final* y pulsa **Generar vídeo**.
 Cada vídeo guarda junto a él un `video.json` con modelo, commit de los pesos, semilla, pasos,
 resolución, tiempos, memoria pico, presión de memoria, swap y huellas SHA-256 de entrada/salida.
 
@@ -113,11 +113,14 @@ Todas están verificadas contra el código fuente de las librerías en los commi
 
 ## 4. Estado de las pruebas
 
-- **Probado aquí** (Linux, sin GPU): 25 pruebas automáticas (`app/tests`) — preprocesado y múltiplos,
+- **Revisión de código** por un subagente independiente: 18 hallazgos (6 importantes), todos
+  corregidos y cubiertos por pruebas de regresión (`app/tests/test_review_fixes.py`).
+- **Probado aquí** (Linux, sin GPU): 35 pruebas automáticas (`app/tests`) — preprocesado y múltiplos,
   manifiesto, descargas, regla de decisión, evaluación ciega, servidor web (seguridad incluida) y una
   generación de extremo a extremo con el motor **demo** (sin IA) que valida trazabilidad, regeneración
   bit a bit, último fotograma y el flujo completo de evaluación; script de métricas ejecutado sobre
-  vídeo real; los 5 `uv.lock` resueltos.
+  vídeo real; los 5 `uv.lock` resueltos; la interfaz recorrida en un navegador headless (asistente, estudio, proyectos,
+gestor, evaluación) sin errores de consola.
 - **Pendiente de probar en el Mac**: la inferencia real con MLX (requiere Apple Silicon). El asistente
   ejecuta una **prueba automática** de cada motor instalado y, si falla, muestra la causa probable.
 

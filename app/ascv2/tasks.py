@@ -7,6 +7,7 @@ porque comparten la memoria unificada) e ``io`` (descargas y entornos).
 from __future__ import annotations
 
 import collections
+import copy
 import itertools
 import queue
 import threading
@@ -35,19 +36,33 @@ class Task:
     finished_at: float | None = None
     cancel: threading.Event = field(default_factory=threading.Event)
     log: collections.deque = field(default_factory=lambda: collections.deque(maxlen=500))
+    # El hilo de trabajo escribe y el servidor lee a la vez: todo acceso pasa por este cerrojo.
+    _mu: threading.RLock = field(default_factory=threading.RLock, repr=False)
 
     def update(self, **kw: Any) -> None:
-        msg = kw.pop("message", None)
-        if msg:
-            self.message = msg
-        line = kw.pop("log", None) or kw.pop("line", None)
-        if line:
-            self.log.append(line)
-        self.progress.update({k: v for k, v in kw.items() if k not in ("trace",)})
-        if "trace" in kw:
-            self.result = kw["trace"]
+        with self._mu:
+            msg = kw.pop("message", None)
+            if msg:
+                self.message = msg
+            line = kw.pop("line", None)
+            if line:
+                self.progress["line"] = line  # última línea del motor, visible en el estudio
+            entry = kw.pop("log", None) or line
+            if entry:
+                self.log.append(entry)
+            self.progress.update({k: v for k, v in kw.items() if k not in ("trace",)})
+            if "trace" in kw:
+                self.result = kw["trace"]
+
+    def append_log(self, text: str) -> None:
+        with self._mu:
+            self.log.append(text)
 
     def as_dict(self, with_log: int = 40) -> dict:
+        with self._mu:  # copias: FastAPI serializa fuera del cerrojo
+            return copy.deepcopy(self._as_dict_unlocked(with_log))
+
+    def _as_dict_unlocked(self, with_log: int) -> dict:
         return {
             "id": self.id, "kind": self.kind, "title": self.title, "lane": self.lane, "state": self.state,
             "progress": self.progress, "message": self.message, "error": self.error,
@@ -62,7 +77,7 @@ class TaskManager:
         self._tasks: dict[str, Task] = {}
         self._queues = {"gpu": queue.Queue(), "io": queue.Queue()}
         self._ids = itertools.count(1)
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         for lane, q in self._queues.items():
             threading.Thread(target=self._worker, args=(q,), name=f"ascv2-{lane}", daemon=True).start()
 
@@ -78,7 +93,9 @@ class TaskManager:
         return self._tasks.get(tid)
 
     def list(self, kind: str | None = None) -> list[Task]:
-        ts = sorted(self._tasks.values(), key=lambda t: t.created_at, reverse=True)
+        with self._lock:
+            vals = list(self._tasks.values())
+        ts = sorted(vals, key=lambda t: t.created_at, reverse=True)
         return [t for t in ts if kind is None or t.kind == kind]
 
     def active(self, kind: str | None = None) -> list[Task]:
@@ -116,7 +133,7 @@ class TaskManager:
                 else:
                     t.state = "error"
                     t.error = str(e) or e.__class__.__name__
-                    t.log.append(traceback.format_exc()[-2000:])
+                    t.append_log(traceback.format_exc()[-2000:])
             finally:
                 t.finished_at = time.time()
                 self._prune()

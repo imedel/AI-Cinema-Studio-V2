@@ -134,7 +134,7 @@ function wStep1() {
     { back: false, next: () => setStep(2), nextLabel: "Siguiente →", nextDisabled: true });
   $("#runchecks").addEventListener("click", (ev) => guard(async () => {
     ev.target.textContent = "Comprobando…";
-    W.checks = await api(`/api/system/checks`);
+    W.checks = await api(`/api/system/checks`, { method: "POST", json: {} });
     await api("/api/wizard", { method: "POST", json: { checks: { overall: W.checks.overall, at: Date.now() } } });
     drawChecks();
   }, ev.target));
@@ -172,7 +172,7 @@ async function wStep2() {
     { next: async () => { await api("/api/wizard", { method: "POST", json: { package: W.package, with_llm: W.withLlm } }); setStep(3); } });
   const updEta = () => { if (!W.net) return; for (const [id, p] of Object.entries(W.net.packages)) { const el = $(`[data-eta=${id}]`); if (el) el.textContent = p.eta_min != null ? `Descarga estimada: ${secs(p.eta_min * 60)}` : "No se pudo medir"; } };
   const checkSpace = async () => {
-    const r = await api(`/api/system/checks?package=${W.package}&speed=false&with_llm=${W.withLlm}`);
+    const r = await api(`/api/system/checks?package=${W.package}&with_llm=${W.withLlm}`);
     const sp = r.checks.find((k) => k.id === "space");
     $("#space").innerHTML = sp ? `<div class="traffic">${dotHtml(sp.status)}<div><b>${esc(sp.value)}</b>${sp.advice ? `<div class="small muted">${esc(sp.advice)}</div>` : ""}</div></div>` : "";
     $("#wnext").disabled = sp && sp.status === "red";
@@ -398,10 +398,13 @@ async function renderStudio() {
     saveForm();
     if (!ss.upload) throw new Error("Primero elige una imagen");
     if (!$("#prompt").value.trim()) throw new Error("Escribe qué debe pasar en el vídeo");
+    // Solo se envían las opciones que admite el motor elegido (el bloque oculto no debe colarse).
+    const ek = $("#engine").value || def[ss.preset], ecap = (st.engines[ek] || {}).capabilities || [];
     const body = { upload: ss.upload, prompt: $("#prompt").value, preset: ss.preset, engine: $("#engine").value, enhance: $("#enh").checked,
       seed: $("#seed").value, width: $("#width").value, height: $("#height").value, frames: $("#frames").value, steps: $("#steps").value,
-      guide_scale: $("#guide").value, fit_mode: $("#fit").value, negative_prompt: $("#neg").value, mode: $("#ltxmode").value,
-      end_upload: ss.endUpload };
+      guide_scale: $("#guide").value, fit_mode: $("#fit").value, negative_prompt: $("#neg").value,
+      mode: ek === "ltx" ? $("#ltxmode").value : null,
+      end_upload: ecap.includes("end_frame") ? ss.endUpload : null };
     const t = await api("/api/generate", { method: "POST", json: body });
     ss.task = t.id; drawOut();
   }, ev.target);

@@ -34,6 +34,7 @@ code, pre, .mono { font-family: var(--mono); font-size: .88em; }
 pre { background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px; overflow: auto; max-height: 360px; white-space: pre-wrap; word-break: break-word; }
 hr { border: 0; border-top: 1px solid var(--border); margin: 18px 0; }
 :focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+#view:focus, #view:focus-visible { outline: none; }
 
 /* --- barra superior --- */
 .topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 24px; padding: 10px 24px; background: rgba(10,12,17,.85); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }

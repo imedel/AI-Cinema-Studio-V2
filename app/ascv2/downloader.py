@@ -301,7 +301,16 @@ def download_model(model_id: str, progress: Progress | None = None,
     progress.done_bytes = 0
     progress.state = "downloading"
     files_entry: dict[str, dict] = {}
-    already = lk_entry.get("files", {}) if lk_entry.get("commit") == commit else {}
+    already = dict(lk_entry.get("files", {})) if lk_entry.get("commit") == commit else {}
+    if lk_entry.get("status") == "corrupt":
+        # Reparación: los ficheros dañados (o todos, si no se sabe cuáles) se vuelven a bajar.
+        # Se borra también el blob: es el mismo inodo (enlace duro) que el fichero dañado.
+        bad = lk_entry.get("bad_files") or list(already)
+        for rel in bad:
+            info = already.pop(rel, None) or {}
+            (dest_root / rel).unlink(missing_ok=True)
+            if info.get("sha256"):
+                (paths.blobs / info["sha256"]).unlink(missing_ok=True)
 
     window: list[tuple[float, int]] = []
     lock = threading.Lock()
@@ -384,6 +393,11 @@ def download_model(model_id: str, progress: Progress | None = None,
     progress.state = "done"
     progress.message = "Descargado y verificado"
     return entry
+
+
+def mark_corrupt(model_id: str, bad_files: list[str]) -> None:
+    """Marca el modelo como dañado; la próxima descarga repara exactamente esos ficheros."""
+    update_lock_entry(model_id, status="corrupt", bad_files=list(bad_files))
 
 
 def verify_model(model_id: str, cancel: threading.Event | None = None,

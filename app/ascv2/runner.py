@@ -141,7 +141,7 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
     engine_name = resolve_engine(p)
     spec = manifest.engine(engine_name)
     engine = get_engine(engine_name)
-    if spec.get("dev_only") and not manifest.dev_mode() and engine_name != "demo":
+    if spec.get("dev_only") and not manifest.dev_mode():
         raise GenerationError(f"El motor {engine_name} no está disponible")
 
     model_id = None
@@ -168,6 +168,11 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
     if src.resolve() != input_copy.resolve():
         shutil.copy2(src, input_copy)
     st = resolved_settings(p, engine_name)
+    allowed_modes = manifest.model(model_id).get("modes") if model_id else None
+    if allowed_modes and st.get("mode") and st["mode"] not in allowed_modes:
+        # p. ej. LTX-2.3 int4 solo trae el transformer destilado
+        emit({"phase": "preprocess", "log": f"El modelo {model_id} solo admite el modo {allowed_modes[0]}: se usa ese."})
+        st["mode"] = allowed_modes[0]
     emit({"phase": "preprocess", "message": "Preparando la imagen…"})
     prepared = job / "input_prepared.png"
     prep_info = fit_image(input_copy, prepared, st["width"], st["height"], p.fit_mode)

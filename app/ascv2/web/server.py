@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import socket
 import threading
@@ -21,6 +22,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
+from starlette.concurrency import run_in_threadpool
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -138,9 +140,19 @@ async def wizard(request: Request):
 # --- sistema -----------------------------------------------------------------------------------
 
 @app.get("/api/system/checks")
-def system_checks(package: str | None = None, speed: bool = True, with_llm: bool = False):
+def system_checks(package: str | None = None, with_llm: bool = False):
+    """Sin prueba de velocidad: un GET no debe escribir en disco (lo podría disparar cualquier web)."""
     req = manifest.package_size_gb(package, with_llm) if package in manifest.packages() else None
-    return sysinfo.run_checks(required_gb=req, speed_test=speed)
+    return sysinfo.run_checks(required_gb=req, speed_test=False)
+
+
+@app.post("/api/system/checks")
+async def system_checks_full(request: Request):
+    """Comprobación completa con prueba de lectura del disco (POST: exige la cabecera X-ASCV2)."""
+    b = await request.json()
+    package, with_llm = b.get("package"), bool(b.get("with_llm"))
+    req = manifest.package_size_gb(package, with_llm) if package in manifest.packages() else None
+    return await run_in_threadpool(sysinfo.run_checks, req, True)
 
 
 @app.post("/api/system/netspeed")
@@ -216,7 +228,8 @@ def token_delete():
 async def gpu_limit(request: Request):
     body = await request.json()
     try:
-        mb = admin.set_gpu_wired_limit(body.get("mb"))
+        # Espera el diálogo de contraseña (hasta minutos): fuera del bucle de eventos.
+        mb = await run_in_threadpool(admin.set_gpu_wired_limit, body.get("mb"))
     except admin.AdminError as e:
         raise HTTPException(400, str(e)) from e
     return {"mb": mb}
@@ -295,9 +308,16 @@ def models():
 
 def _start_download(ids: list[str], refresh: bool = False) -> Task:
     ids = manifest.expand_requirements(ids)
+    # No duplicar lo que ya se está descargando, pero sí encolar el resto (carril «io», uno a uno).
+    busy: set[str] = set()
+    last = None
     for t in manager().active("download"):
-        if set(ids) & set(t.progress.get("ids", [])):
-            return t
+        busy |= set(t.progress.get("ids", []))
+        last = t
+    pending = [m for m in ids if m not in busy]
+    if not pending and last is not None:
+        return last
+    ids = pending
 
     def run(task: Task):
         task.update(ids=ids)
@@ -321,6 +341,9 @@ def _start_download(ids: list[str], refresh: bool = False) -> Task:
                 prog.message = str(e)
                 raise
         task.update(message="Descargas completadas y verificadas")
+        to_prepare = [m for m in ids if (downloader.read_lock()["models"].get(m) or {}).get("status") == "needs_prepare"]
+        if to_prepare:  # p. ej. wan5b-q4-conv: convertir a MLX en cuanto termina la descarga
+            _submit_prepare(to_prepare)
         return {"ids": ids}
 
     return manager().submit("download", f"Descarga de {len(ids)} modelo(s)", run, lane="io")
@@ -346,7 +369,7 @@ def models_verify(mid: str):
     def run(task: Task):
         bad = downloader.verify_model(mid, task.cancel, on_file=lambda f: task.update(message=f"Verificando {f}…"))
         if bad:
-            downloader.update_lock_entry(mid, status="corrupt")
+            downloader.mark_corrupt(mid, bad)
             raise RuntimeError(f"Ficheros dañados: {', '.join(bad)}. Pulsa Descargar para repararlos.")
         task.update(message="Todo correcto")
         return {"ok": True}
@@ -365,15 +388,20 @@ def models_delete(mid: str):
 @app.post("/api/prepare")
 async def prepare(request: Request):
     body = await request.json()
-    ids = body.get("ids") or config.load().get("selected_models") or \
-        [m for m in manifest.models() if manifest.lock()["models"].get(m)]
+    ids = list(body.get("ids") or config.load().get("selected_models") or
+               [m for m in manifest.models() if manifest.lock()["models"].get(m)])
+    # Incluir siempre los modelos descargados que esperan conversión (también los ocultos).
+    ids += [m for m, e in manifest.lock()["models"].items() if e.get("status") == "needs_prepare" and m not in ids]
+    return _task_view(_submit_prepare(ids))
 
+
+def _submit_prepare(ids: list[str]) -> Task:
     def run(task: Task):
         task.update(ids=ids)
         return setup_steps.prepare(ids, log=lambda s: task.update(log=s, message=s[:120] if s.startswith("—") else None),
                                    cancel=task.cancel)
 
-    return _task_view(manager().submit("prepare", "Preparación de motores", run, lane="gpu"))
+    return manager().submit("prepare", "Preparación de motores", run, lane="gpu")
 
 
 @app.post("/api/smoke")
@@ -412,6 +440,7 @@ async def _save_upload(file: UploadFile, dest_dir: Path, name: str | None = None
     if len(data) > MAX_UPLOAD:
         raise HTTPException(400, "La imagen supera 60 MB")
     digest = hashlib.sha256(data).hexdigest()[:16]
+    dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / f"{name or digest}{ext}"
     dest.write_bytes(data)
     try:
@@ -481,7 +510,8 @@ async def api_enhance(request: Request):
     b = await request.json()
     from ascv2.enhance import enhance
 
-    text, info = enhance(b.get("prompt", ""), config.load().get("enhance_backend", "auto"))
+    # El LLM local puede tardar: se ejecuta en un hilo para no congelar el servidor.
+    text, info = await run_in_threadpool(enhance, b.get("prompt", ""), config.load().get("enhance_backend", "auto"))
     return {"prompt": text, "info": info}
 
 
@@ -571,11 +601,19 @@ async def bench_image(item: str = Form(...), file: UploadFile = File(...)):
     if item not in ids:
         raise HTTPException(400, "Elemento desconocido")
     d = protocol.init_testset()
-    for old in d.glob(f"{item}.*"):
-        if old.suffix.lower() in protocol.IMAGE_EXTS:
+    tmp = await _save_upload(file, d / "_tmp", name=item)
+    try:
+        # Se normaliza a PNG (HEIC, TIFF, BMP… también se ven en el navegador y las encuentra el plan)
+        from ascv2.preprocess import _load_rgb
+
+        img = await run_in_threadpool(_load_rgb, tmp)
+        for old in d.glob(f"{item}.*"):
             old.unlink()
-    p = await _save_upload(file, d, name=item)
-    return {"image": p.name}
+        out = d / f"{item}.png"
+        await run_in_threadpool(img.save, out, "PNG")
+    finally:
+        shutil.rmtree(d / "_tmp", ignore_errors=True)
+    return {"image": out.name}
 
 
 @app.post("/api/bench/plan")
@@ -594,7 +632,13 @@ async def bench_run(request: Request):
         runs = protocol.plan(b.get("matrix"), b.get("seeds"), b.get("kinds"), b.get("items"))
         if not runs:
             raise HTTPException(400, "No hay nada que generar: sube las imágenes y comprueba que hay motores instalados.")
-        run_dir = protocol.create_run(runs, b.get("name") or None)
+        name = (b.get("name") or "").strip() or None
+        if name and not re.fullmatch(r"[\w-]{1,64}", name):
+            raise HTTPException(400, "Nombre no válido: usa letras, números, guiones o guiones bajos")
+        try:
+            run_dir = protocol.create_run(runs, name)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
 
     def run(task: Task):
         task.update(run=run_dir.name)

@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ascv2 import manifest
 from ascv2.paths import get_paths
 
 GB = 1024**3
@@ -257,8 +258,10 @@ def run_checks(required_gb: float | None = None, speed_test: bool = True) -> dic
     free_gb = free / 1e9
     need = (required_gb or 0) + 20  # margen para vídeos, entornos y conversiones
     if required_gb is None:
-        st = "green" if free_gb >= 120 else ("amber" if free_gb >= 60 else "red")
-        adv = "" if st == "green" else "Reserva 250–300 GB para el paquete Completo, unos 60 GB para el Básico."
+        sizes = {k: manifest.package_size_gb(k) + 20 for k in manifest.packages()}  # + entornos y vídeos
+        st = "green" if free_gb >= sizes.get("recomendado", 160) else ("amber" if free_gb >= sizes.get("basico", 60) else "red")
+        adv = "" if st == "green" else ("Espacio recomendado (modelos + entornos + vídeos): " +
+                                        ", ".join(f"{manifest.packages()[k]['label']} ≈ {v:.0f} GB" for k, v in sizes.items()) + ".")
     else:
         st = "green" if free_gb >= need else ("amber" if free_gb >= required_gb else "red")
         adv = "" if st == "green" else f"El paquete elegido necesita unos {need:.0f} GB (incluye margen). Libera espacio o elige un paquete más pequeño."
@@ -279,7 +282,8 @@ def run_checks(required_gb: float | None = None, speed_test: bool = True) -> dic
     # 6. Indexación y copias
     if IS_MAC:
         md = _run(["/usr/bin/mdutil", "-s", di.get("mount_point", "/")]) or ""
-        spot_off = "disabled" in md.lower() or (root / ".metadata_never_index").exists()
+        # Solo cuenta lo que dice mdutil: .metadata_never_index fuera de la raíz del volumen se ignora.
+        spot_off = "disabled" in md.lower()
         tm = _run(["/usr/bin/tmutil", "isexcluded", str(root)]) or ""
         tm_off = "[Excluded]" in tm
         st = "green" if (spot_off and tm_off) else "amber"
