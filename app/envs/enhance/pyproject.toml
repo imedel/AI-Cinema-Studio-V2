@@ -1,10 +1,12 @@
-# Entorno de mejora de prompt: LLM local pequeño en MLX (Qwen3-4B-Instruct 4-bit).
+# Entorno de mejora de prompt: LLM local (Qwen3-4B) y modelo de visión+texto (Qwen3-VL-4B), ambos MLX 4-bit.
 [project]
 name = "ascv2-env-enhance"
 version = "1.0.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "mlx-lm>=0.25",
+    "mlx-vlm>=0.3.4",
+    "pillow>=10",
 ]
 
 [tool.uv]

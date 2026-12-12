@@ -16,7 +16,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
     ap.add_argument("--system", required=True)
-    ap.add_argument("--max-tokens", type=int, default=160)
+    ap.add_argument("--max-tokens", type=int, default=200)
     a = ap.parse_args()
     prompt = json.loads(sys.stdin.read())["prompt"]
 
@@ -28,8 +28,9 @@ def main() -> int:
     text_in = tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
     out = generate(model, tokenizer, prompt=text_in, max_tokens=a.max_tokens,
                    sampler=make_sampler(temp=0.0), verbose=False)
-    out = re.sub(r"<think>.*?</think>", "", out, flags=re.S).strip()
-    out = out.splitlines()[0].strip() if out else ""
+    out = re.sub(r"<think>.*?</think>", "", out, flags=re.S).replace("```", " ").strip()
+    # Un solo párrafo (los estilos LTX piden un párrafo; Wan, una o dos frases)
+    out = " ".join(x.strip() for x in out.splitlines() if x.strip())
     print(json.dumps({"text": out}, ensure_ascii=False))
     return 0
 

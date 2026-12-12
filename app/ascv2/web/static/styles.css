@@ -177,3 +177,22 @@ tr:hover td { background: rgba(255,255,255,.015); }
 .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--panel-2); border: 1px solid var(--border-2); color: var(--text); padding: 12px 18px; border-radius: 12px; box-shadow: var(--shadow); z-index: 50; max-width: min(640px, 92vw); }
 .toast.err { border-color: rgba(239,68,68,.6); }
 .toast.ok { border-color: rgba(34,197,94,.6); }
+
+/* --- 2.0: proporciones, formatos y opciones explicadas --- */
+.aspects { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.aspect { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 6px; background: var(--bg-2); border: 1px solid var(--border-2); border-radius: var(--radius-sm); color: var(--muted); cursor: pointer; font: inherit; font-size: .8rem; }
+.aspect b { font-weight: 550; text-align: center; line-height: 1.2; }
+.aspect .ar { display: block; height: 30px; aspect-ratio: 4/3; border: 2px dashed var(--faint); border-radius: 4px; max-width: 64px; }
+.aspect.on { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
+.aspect.on .ar { border: 2px solid var(--accent); background: rgba(139,92,246,.2); }
+.exports { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 14px; }
+.exports .exp { margin: 0; }
+.exports .exp.off { opacity: .5; }
+.help { font-size: .82rem; color: var(--muted); margin: 6px 0 0; }
+.adv .opt { padding: 12px 0; border-top: 1px solid var(--border); }
+.adv .opt:first-child { border-top: 0; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.grid.pair { grid-template-columns: 1fr 1fr; }
+.grid.pair .drop { min-height: 170px; }
+.exportbox { background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; }
+.exportbox summary { cursor: pointer; }

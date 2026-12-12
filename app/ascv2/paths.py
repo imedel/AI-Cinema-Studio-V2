@@ -3,7 +3,7 @@
 Todo vive dentro de la carpeta ``ASCV2/`` del disco Thunderbolt (apartado 6.2 del plan):
 
     ASCV2/
-      Abrir ASCV2.app   lanzador (doble clic)
+      Abrir ASCV2.command   lanzador (doble clic: abre Terminal)
       runtime/          uv, Python 3.12 autónomo, ffmpeg, caché de uv
       envs/             un entorno por motor (core, wan, ltx, enhance, eval)
       models/           pesos descargados (+ HF_HOME)

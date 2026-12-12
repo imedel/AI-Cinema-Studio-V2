@@ -4,11 +4,12 @@
 # - Te pide (con una ventana) el disco o carpeta donde instalar.
 # - Crea ASCV2/ con la estructura del plan (runtime, envs, models, app, projects, logs).
 # - Descarga uv (versión fijada y verificada con SHA-256) y un Python 3.12 autónomo.
-# - Crea el entorno principal desde su lockfile y el lanzador «Abrir ASCV2.app».
+# - Crea el entorno principal desde su lockfile y el lanzador «Abrir ASCV2.command».
 # - No instala nada en el disco interno ni toca el Python del sistema.
 #
 # Volver a ejecutarlo sobre una instalación existente ACTUALIZA la app sin tocar
-# modelos, proyectos ni configuración.
+# modelos, proyectos ni configuración: detecta ASCV2 en los discos conectados y
+# propone actualizarlo (no hace falta desinstalar nada).
 set -euo pipefail
 
 UV_VERSION="0.11.32"
@@ -40,16 +41,45 @@ MACOS="$(sw_vers -productVersion)"; MAJOR="${MACOS%%.*}"
 [ "$MAJOR" -ge 15 ] || warn "Se recomienda macOS 15 o superior (tienes $MACOS)."
 ok "$(sysctl -n machdep.cpu.brand_string) · macOS $MACOS · $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
 
-# 2. Destino -------------------------------------------------------------------------
-say "Elige dónde instalar"
+# 2. Destino (o actualización de una instalación existente) ---------------------------
+NEW_VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$SRC/app/ascv2/__init__.py")"
+installed_version() { sed -n 's/^__version__ = "\(.*\)"/\1/p' "$1/app/ascv2/__init__.py" 2>/dev/null; }
+DEST=""
+UPDATING=0
 if [ -n "${ASCV2_DESTINO:-}" ]; then
   DEST="$ASCV2_DESTINO"
 else
-  DEST="$(osascript -e 'POSIX path of (choose folder with prompt "Elige tu disco Thunderbolt (o una carpeta dentro de él). ASCV2 se instalará en una carpeta «ASCV2»." default location (POSIX file "/Volumes"))' 2>/dev/null)" || die "Instalación cancelada."
+  say "Buscando una instalación anterior de ASCV2"
+  FOUND=""
+  for d in /Volumes/*/ASCV2 /Volumes/*/*/ASCV2; do
+    [ -f "$d/app/ascv2/__init__.py" ] && { FOUND="$d"; break; }
+  done
+  if [ -n "$FOUND" ]; then
+    OLD_V="$(installed_version "$FOUND")"
+    ok "Encontrado ASCV2 $OLD_V en $FOUND"
+    BTN="$(osascript -e "button returned of (display dialog \"Se ha encontrado ASCV2 $OLD_V en:\n$FOUND\n\n¿Quieres actualizarlo a la versión $NEW_VERSION? Se conservan los modelos, tus vídeos y la configuración.\" buttons {\"Cancelar\", \"Instalar en otro sitio\", \"Actualizar\"} default button \"Actualizar\" with icon note)" 2>/dev/null || echo Cancelar)"
+    case "$BTN" in
+      Actualizar) DEST="$FOUND" ;;
+      "Instalar en otro sitio") DEST="" ;;
+      *) die "Instalación cancelada." ;;
+    esac
+  else
+    ok "No hay ninguna instalación anterior en los discos conectados"
+  fi
+  if [ -z "$DEST" ]; then
+    say "Elige dónde instalar"
+    DEST="$(osascript -e 'POSIX path of (choose folder with prompt "Elige tu disco Thunderbolt (o una carpeta dentro de él). ASCV2 se instalará en una carpeta «ASCV2». Si eliges una carpeta ASCV2 existente, se actualizará." default location (POSIX file "/Volumes"))' 2>/dev/null)" || die "Instalación cancelada."
+  fi
 fi
 DEST="${DEST%/}"
 if [ "$(basename "$DEST")" = "ASCV2" ]; then ROOT="$DEST"; else ROOT="$DEST/ASCV2"; fi
-ok "Destino: $ROOT"
+if [ -f "$ROOT/app/ascv2/__init__.py" ]; then
+  UPDATING=1
+  OLD_V="$(installed_version "$ROOT")"
+  ok "Actualización: $ROOT (de la versión $OLD_V a la $NEW_VERSION; se conservan modelos, vídeos y configuración)"
+else
+  ok "Instalación nueva en $ROOT (versión $NEW_VERSION)"
+fi
 
 MOUNT="$(df "$DEST" | tail -1 | awk '{for(i=9;i<=NF;i++) printf "%s%s",$i,(i<NF?" ":"")}')"
 [ -n "$MOUNT" ] || MOUNT="/"
@@ -60,16 +90,28 @@ case "$FS" in
   exfat|msdos|ntfs) die "El disco está en formato $FS. ASCV2 necesita APFS (exFAT maneja mal enlaces y permisos). Formatéalo como APFS con Utilidad de Discos (borra su contenido) y vuelve a ejecutar el instalador." ;;
   *) ask_ok "El disco no es APFS ($FS). Se recomienda APFS. ¿Continuar de todos modos?" || die "Instalación cancelada." ;;
 esac
-if [ "$INTERNAL" = "true" ]; then
+if [ "$INTERNAL" = "true" ] && [ "$UPDATING" = 0 ]; then
   ask_ok "Has elegido el disco INTERNO del Mac. El plan recomienda un SSD externo Thunderbolt (los modelos ocupan de 41 a 193 GB). ¿Continuar?" || die "Instalación cancelada."
 fi
 FREE_GB=$(( $(df -k "$DEST" | tail -1 | awk '{print $4}') / 1048576 ))
-if [ "$FREE_GB" -lt 50 ]; then
+if [ "$FREE_GB" -lt 50 ] && [ "$UPDATING" = 0 ]; then
   ask_ok "Solo quedan $FREE_GB GB libres. El paquete Básico necesita unos 50 GB, el Recomendado ~145 GB y el Completo ~200 GB (más margen para vídeos). ¿Continuar?" || die "Instalación cancelada."
 fi
 ok "$FREE_GB GB libres"
 
 # 3. Estructura y código ------------------------------------------------------------------
+if [ "$UPDATING" = 1 ]; then
+  # Si ASCV2 está abierto, se cierra de forma ordenada antes de sustituir su código.
+  for PORT in 7861 7862 7863 7864 7865; do
+    if curl -s -m 2 "http://127.0.0.1:$PORT/api/ping" 2>/dev/null | grep -q '"ascv2"'; then
+      say "Cerrando ASCV2 (estaba abierto en el puerto $PORT)"
+      curl -s -m 3 -X POST -H 'X-ASCV2: 1' -H 'Content-Type: application/json' -d '{}' \
+        "http://127.0.0.1:$PORT/api/shutdown" >/dev/null 2>&1 || true
+      sleep 2
+      ok "ASCV2 cerrado"
+    fi
+  done
+fi
 say "Copiando ASCV2"
 mkdir -p "$ROOT"/{runtime/bin,envs,models,projects,logs,app}
 rsync -a --delete \
@@ -117,7 +159,7 @@ say "Creando el entorno principal desde uv.lock"
 ok "Entorno principal listo · ffmpeg portátil en runtime/bin"
 
 # 6. Lanzador, Spotlight y Time Machine ---------------------------------------------------------------
-say "Creando «Abrir ASCV2.app»"
+say "Creando el lanzador «Abrir ASCV2»"
 /bin/bash "$ROOT/app/lanzador/crear_app.sh" "$ROOT"
 touch "$ROOT/.metadata_never_index"
 tmutil addexclusion "$ROOT" 2>/dev/null && ok "Excluido de Time Machine" || warn "No se pudo excluir de Time Machine (hazlo desde el asistente)"
@@ -125,20 +167,27 @@ tmutil addexclusion "$ROOT" 2>/dev/null && ok "Excluido de Time Machine" || warn
 cat >"$ROOT/LEEME.txt" <<'EOF'
 AI Studio Cinema V2 (ASCV2)
 ===========================
-· Para abrir: doble clic en «Abrir ASCV2». Se abrirá el navegador en http://127.0.0.1:7861
-· Mientras ASCV2 está abierto verás su icono en el Dock. Para cerrarlo: clic derecho en
-  el icono → Salir (o, en la web, Ayuda → Cerrar ASCV2).
-· La primera vez te guía un asistente paso a paso (no hace falta la terminal).
-· ¿No se abre? Doble clic en «Diagnóstico ASCV2»: arranca en Terminal y muestra el error.
-  Registros: carpeta logs (lanzador.log y servidor.log).
+· Para abrir: doble clic en «Abrir ASCV2» (Abrir ASCV2.command). Se abre una ventana de
+  Terminal y después el navegador en http://127.0.0.1:7861
+· Deja esa ventana de Terminal abierta mientras uses ASCV2 (puedes minimizarla con ⌘M).
+  Para cerrar ASCV2: en la web, Ayuda → Cerrar ASCV2, o cierra esa ventana.
+· La primera vez te guía un asistente paso a paso.
+· Si algo falla, el error aparece en esa misma ventana. Registros: carpeta logs.
+· Para actualizar: descarga el zip nuevo y ejecuta «Instalar ASCV2»; detecta esta
+  instalación y la actualiza sin tocar modelos, vídeos ni configuración.
 · Antes de desconectar el disco: cierra ASCV2 y EXPULSA el disco.
 · Tus vídeos están en la carpeta «projects».
 · Documentación: carpeta app/docs (empieza por GUIA_USUARIO.md).
 EOF
 
-say "¡Instalación completada! Abriendo ASCV2…"
+if [ "$UPDATING" = 1 ]; then
+  echo "$(date '+%Y-%m-%d %H:%M:%S') · actualizado de ${OLD_V:-?} a $NEW_VERSION" >>"$ROOT/logs/actualizaciones.log"
+  say "¡Actualización a la versión $NEW_VERSION completada! Abriendo ASCV2…"
+else
+  say "¡Instalación completada! Abriendo ASCV2…"
+fi
 open "$ROOT" 2>/dev/null || true
-open "$ROOT/Abrir ASCV2.app" 2>/dev/null || warn "No se pudo abrir «Abrir ASCV2.app»"
+open "$ROOT/Abrir ASCV2.command" 2>/dev/null || warn "No se pudo abrir «Abrir ASCV2.command»"
 
 # Comprobación final: esperar a que la interfaz responda (hasta ~3 min la primera vez).
 ESTADO="parado"
@@ -157,5 +206,5 @@ else
   echo "----- logs/lanzador.log -----"; tail -n 25 "$ROOT/logs/lanzador.log" 2>/dev/null || echo "(vacío)"
   echo "----- logs/servidor.log -----"; tail -n 25 "$ROOT/logs/servidor.log" 2>/dev/null || echo "(vacío)"
   echo
-  echo "  Abre «Diagnóstico ASCV2» (en $ROOT): arranca ASCV2 en Terminal y muestra el error."
+  echo "  Mira la ventana de Terminal «ASCV2» que se ha abierto: muestra el error en pantalla."
 fi

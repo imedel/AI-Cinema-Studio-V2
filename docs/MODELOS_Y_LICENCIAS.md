@@ -17,6 +17,7 @@ que queda registrado en `models/models.lock.json` junto con el SHA-256 de cada a
 | gemma3-12b-4bit | `mlx-community/gemma-3-12b-it-4bit` | 8,1 GB | codificador de texto de LTX-2.3 | Gemma | Completo |
 | wan5b-q4-conv | `Wan-AI/Wan2.2-TI2V-5B` → conversión local q4 | 34,2 GB descarga | wan5b (respaldo) | Apache 2.0 | oculto |
 | prompt-llm | `mlx-community/Qwen3-4B-Instruct-2507-4bit` | 2,3 GB | mejora de prompt | Apache 2.0 | opcional |
+| prompt-vlm | `mlx-community/Qwen3-VL-4B-Instruct-4bit` | 3,1 GB | mejora de prompt **mirando la foto** (2.0) | Apache 2.0 | opcional (con «mejora del texto» en el asistente o desde el Estudio) |
 | eval-dinov2 | `facebook/dinov2-small` | 0,09 GB | métricas | Apache 2.0 | se baja al evaluar |
 | eval-clip | `openai/clip-vit-base-patch32` | 0,61 GB | métricas | MIT | se baja al evaluar |
 
@@ -42,6 +43,7 @@ El asistente muestra estos resúmenes con enlace al texto completo y registra la
 |---|---|---|---|
 | mlx-video (Blaizzy) | inferencia y conversión Wan 2.2 en MLX | `87db56a51758fefb748a359b90a5283bb8ba4837` | MIT |
 | ltx-2-mlx (dgrauet) | inferencia LTX-2.x en MLX | `fb838fbdde30b8f93b6bdf27099528946181c524` (v0.18.0) | MIT |
+| mlx-vlm (Blaizzy) | modelo de visión para mejorar el texto | 0.8.4 (lock del entorno `enhance`) | MIT |
 | MLX (Apple) | framework | 0.32.5 (lock) | MIT |
 | uv (Astral) | gestor de entornos | 0.11.32 (SHA-256 verificado) | MIT / Apache 2.0 |
 | python-build-standalone | Python 3.12 portátil | vía uv | MPL 2.0 / PSF |

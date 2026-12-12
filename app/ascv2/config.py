@@ -31,7 +31,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "defaults": {"draft": "fastwan", "final": "wan5b"},
     "defaults_source": "plan",  # plan | evaluacion (Etapa 5)
     "prompt_enhance": False,
-    "enhance_backend": "auto",  # auto | llm | plantilla
+    "enhance_backend": "auto",  # auto | vlm | llm | plantilla
+    "default_aspect": "auto",  # proporción preferida (formats.json)
+    "default_exports": [],  # formatos que se crean al terminar cada vídeo (p. ej. ["h264@1080"])
     "seed_policy": "random",  # random | fixed
     "fixed_seed": 42,
     "port": 7861,

@@ -75,7 +75,7 @@ class Task:
 class TaskManager:
     def __init__(self) -> None:
         self._tasks: dict[str, Task] = {}
-        self._queues = {"gpu": queue.Queue(), "io": queue.Queue()}
+        self._queues = {"gpu": queue.Queue(), "io": queue.Queue(), "cpu": queue.Queue()}  # cpu: exportaciones
         self._ids = itertools.count(1)
         self._lock = threading.RLock()
         for lane, q in self._queues.items():

@@ -1,5 +1,45 @@
 # Cambios
 
+## 2.0.0 · Mejoras de la Fase 1 y Fase 2 «Fotograma a fotograma» (2026-12-12)
+
+**Arranque**
+- «Abrir ASCV2» es ahora `Abrir ASCV2.command`: abre Terminal y arranca ASCV2 en primer plano (el
+  camino que funcionaba con «Diagnóstico ASCV2»). El applet AppleScript de 1.0.1 no arrancaba en
+  algunos Mac y no aparecía en *Privacidad y seguridad*. Al actualizar se borran los lanzadores antiguos.
+- Con ASCV2 ya abierto, el lanzador solo abre el navegador (código 10) y su ventana se cierra sola.
+- `estado` usa `ps -ww`: con rutas largas la detección de «arrancando» fallaba.
+
+**Actualización sin desinstalar**
+- El instalador detecta `/Volumes/*/ASCV2`, ofrece «Actualizar», cierra ASCV2 si está abierto y
+  conserva modelos, entornos, proyectos, configuración y token. Registro en `logs/actualizaciones.log`.
+
+**Opciones avanzadas comprensibles**
+- Sin casillas numéricas «auto»: semilla Aleatoria/Fija, resolución Baja/Media/Alta, deslizadores de
+  pasos y guía con rango del motor y valor recomendado, explicación de cada opción y botón
+  «Restablecer valores recomendados». Validación de rangos también en el servidor.
+- **Duración** de 3 s al máximo del modelo (Wan 5B/FastWan 5,04 s, Wan A14B 5,06 s, LTX 20 s), con
+  aviso de riesgo de memoria. Resumen «Se generará: W×H · fotogramas · segundos».
+- **Proporción**: como la foto, 16:9, 9:16, 1:1, 4:5, 2:3, 21:9, indicando las redes en que encaja; se
+  genera directamente en esa proporción.
+- **Formatos de salida** (`formats.json`, `export.py`): MP4 H.264 (1080/720/nativo), HEVC, ProRes 422
+  HQ, WebM VP9 y GIF, con detección de codificadores y alternativa por hardware (VideoToolbox).
+  Exportación al generar o después (Estudio y Proyectos; `ascv2 export`).
+
+**Mejora del texto según el motor**
+- Instrucciones oficiales de cada motor (Wan2.2 I2V; LTX-2.3 y LTX-2.5) y unas propias para
+  fotograma a fotograma (`app/prompts/`, con procedencia y licencias).
+- Nuevo modelo opcional **Qwen3-VL-4B** (3,1 GB, `prompt-vlm`) que **mira la foto** como los
+  mejoradores oficiales; si no está, Qwen3-4B de texto o plantilla por motor. Botón «Mejorar ahora y
+  revisar» con «Usar este texto». Se descarga desde el Estudio; el entorno `enhance` se actualiza solo.
+
+**Fase 2 · Fotograma a fotograma**
+- Nueva pestaña: fotograma inicial + final + descripción → vídeo de 5 a 20 s con LTX
+  (`--image fin last <fuerza> guide`), fidelidad Alta (1,0) o Media (0,7), proporción y formatos.
+  Si falta LTX, la pestaña ofrece descargar LTX-2.3 int4 (≈29 GB, sin cuenta) o LTX-2.5 q8.
+- «Usar como fotograma 1» desde cualquier vídeo; CLI `ascv2 animate --flf`.
+- Traza: `workflow`, `end_strength`, `aspect`, `duration_s`, `memory_risk`, `exports`.
+
+
 ## 1.0.1 · Corrección del arranque (2026-12-11)
 
 - **«Abrir ASCV2» no arrancaba la interfaz** (`127.0.0.1:7861` no respondía). Causa: el lanzador

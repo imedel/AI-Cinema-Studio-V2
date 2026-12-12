@@ -19,9 +19,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from ascv2 import __version__, config, envs, manifest, monitor, sysinfo
+from ascv2 import __version__, config, controls, envs, manifest, monitor, sysinfo
 from ascv2.engines import GenRequest, get_engine
-from ascv2.preprocess import fit_image, image_size, sha256_of, snap, snap_frames, target_size
+from ascv2.preprocess import fit_image, image_size, sha256_of, snap, snap_frames
 from ascv2.paths import get_paths
 
 ProgressCB = Callable[[dict], None]
@@ -57,6 +57,12 @@ class GenParams:
     enhance_backend: str = "auto"
     prompt_is_final: bool = False  # regeneración: usar el prompt tal cual
     end_image: str | None = None
+    workflow: str = "i2v"  # i2v (foto → vídeo) | flf (fotograma inicial → fotograma final, Fase 2)
+    end_strength: float = 1.0  # flf: fidelidad al fotograma final (1.0 alta · 0.7 media)
+    aspect: str | None = "auto"  # auto | 16:9 | 9:16 | 1:1 | 4:5 | 2:3 | 21:9 (formats.json)
+    resolution: str | None = None  # área de: smoke | draft | final (por defecto la del preset)
+    duration_s: float | None = None  # alternativa a frames: se ajusta a la regla del motor
+    exports: list[str] = field(default_factory=list)  # ids de formats.json a crear al terminar
     mode: str | None = None  # LTX: distilled | two-stage | one-stage | two-stages-hq
     low_ram: bool | None = None
     project: str | None = None  # subcarpeta en projects/
@@ -74,24 +80,51 @@ def resolve_engine(p: GenParams) -> str:
 
 
 def resolved_settings(p: GenParams, engine_name: str) -> dict:
+    """Ajustes finales: los del preset salvo lo que el usuario cambió, validado con los límites del motor."""
     spec = manifest.engine(engine_name)
     preset = spec["presets"].get(p.preset) or spec["presets"]["draft"]
+    area = spec["presets"].get(p.resolution or "") or preset
     iw, ih = image_size(Path(p.image))
     mult = int(spec["res_multiple"])
+    if p.aspect not in (None, "", "auto") and p.aspect not in controls.aspects():
+        raise GenerationError(f"Proporción desconocida: {p.aspect}")
     if p.width and p.height:
         w, h = snap(p.width, mult), snap(p.height, mult)
     else:
-        w, h = target_size(iw, ih, preset["width"], preset["height"], mult)
-    frames = snap_frames(p.frames or preset["frames"], spec["frame_rule"])
+        w, h = controls.aspect_size(p.aspect, iw, ih, area["width"], area["height"], mult)
+    fps = int(spec.get("fps", 24))
+    if p.duration_s is not None:
+        frames = controls.clamp_frames(engine_name, controls.frames_for_seconds(float(p.duration_s), fps,
+                                                                               spec["frame_rule"]), p.workflow)
+    elif p.frames and p.prompt_is_final:
+        frames = snap_frames(p.frames, spec["frame_rule"])  # regeneración: exactamente los de la traza
+    elif p.frames:
+        frames = controls.clamp_frames(engine_name, p.frames, p.workflow)
+    else:
+        frames = snap_frames(preset["frames"], spec["frame_rule"])
+        if p.workflow == "flf":
+            frames = controls.clamp_frames(engine_name, frames, "flf")
+    mode = p.mode or preset.get("mode")
+    if p.prompt_is_final:  # regeneración: valores de la traza sin volver a validar rangos
+        steps, guide = p.steps, p.guide_scale
+    else:
+        try:
+            steps = controls.validate_steps(engine_name, p.steps, mode)
+            guide = controls.validate_guide(engine_name, p.guide_scale)
+        except controls.ParamError as e:
+            raise GenerationError(str(e)) from e
     return {
         "width": w,
         "height": h,
         "frames": frames,
-        "steps": p.steps if p.steps is not None else preset.get("steps"),
-        "guide_scale": p.guide_scale if p.guide_scale is not None else preset.get("guide_scale"),
-        "mode": p.mode or preset.get("mode"),
+        "duration_s": round(frames / fps, 2),
+        "steps": steps if steps is not None else preset.get("steps"),
+        "guide_scale": guide if guide is not None else preset.get("guide_scale"),
+        "mode": mode,
         "low_ram": preset.get("low_ram", True) if p.low_ram is None else p.low_ram,
-        "fps": int(spec.get("fps", 24)),
+        "fps": fps,
+        "aspect": p.aspect or "auto",
+        "memory_risk": controls.memory_risk(engine_name, w, h, frames),
     }
 
 
@@ -177,6 +210,15 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
     prepared = job / "input_prepared.png"
     prep_info = fit_image(input_copy, prepared, st["width"], st["height"], p.fit_mode)
     end_prepared = None
+    if p.workflow not in ("i2v", "flf"):
+        raise GenerationError(f"Flujo desconocido: {p.workflow}")
+    if p.workflow == "flf":
+        if not p.end_image:
+            raise GenerationError("Falta el fotograma final.")
+        if "flf" not in spec.get("capabilities", []):
+            raise GenerationError("«Fotograma a fotograma» necesita el motor LTX (instálalo en el Gestor de modelos).")
+        if not 0.1 <= float(p.end_strength) <= 1.0:
+            raise GenerationError("La fidelidad al fotograma final debe estar entre 0,1 y 1,0.")
     if p.end_image:
         if "end_frame" not in spec.get("capabilities", []):
             raise GenerationError("Este motor no admite fotograma final; usa LTX.")
@@ -194,7 +236,9 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         emit({"phase": "enhance", "message": "Mejorando el prompt…"})
         from ascv2.enhance import enhance as do_enhance
 
-        prompt_used, enhance_info = do_enhance(prompt_used, p.enhance_backend)
+        prompt_used, enhance_info = do_enhance(
+            prompt_used, p.enhance_backend, engine=engine_name, model_id=model_id, workflow=p.workflow,
+            images=[str(prepared)] + ([str(end_prepared)] if end_prepared else []))
     if not prompt_used:
         raise GenerationError("Escribe un texto que describa el movimiento.")
 
@@ -204,7 +248,8 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         image=prepared, prompt=prompt_used, output=out_mp4, width=st["width"], height=st["height"],
         frames=st["frames"], seed=seed, steps=st["steps"], guide_scale=st["guide_scale"], fps=st["fps"],
         negative_prompt=p.negative_prompt, model_id=model_id, model_dir=model_dir, end_image=end_prepared,
-        extra={**p.extra, "mode": st["mode"], "low_ram": st["low_ram"]},
+        extra={**p.extra, "mode": st["mode"], "low_ram": st["low_ram"],
+               "end_strength": float(p.end_strength) if end_prepared else None},
     )
     engine_cmd = engine.command(req)
     full_cmd = monitor.keep_awake_wrapper() + monitor.time_wrapper() + engine_cmd
@@ -274,6 +319,7 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         "status": "ok",
         "engine": engine_name,
         "engine_label": spec["label"],
+        "workflow": p.workflow,
         "preset": p.preset,
         "model": None if not model_id else {
             "id": model_id,
@@ -298,6 +344,11 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
             "low_ram": st["low_ram"] if engine_name == "ltx" else None,
             "negative_prompt": p.negative_prompt,
             "fit_mode": prep_info["mode"],
+            "aspect": st["aspect"],
+            "resolution": p.resolution,
+            "duration_s": st["duration_s"],
+            "end_strength": float(p.end_strength) if end_prepared else None,
+            "memory_risk": st["memory_risk"],
             "extra": p.extra,
         },
         "prompt": {
@@ -322,6 +373,23 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         "job": _rel_job(job, paths),
     }
     config.write_json_atomic(job / "video.json", trace)
+
+    # 4) Exportaciones pedidas (redes sociales, edición…): un fallo aquí no pierde el vídeo
+    if p.exports:
+        from ascv2 import export as exporter
+
+        for i, eid in enumerate(dict.fromkeys(p.exports), 1):
+            if cancel.is_set():
+                break
+            emit({"phase": "export", "message": f"Exportando {eid} ({i}/{len(p.exports)})…"})
+            try:
+                exporter.export_video(job, eid, st["aspect"])
+            except Exception as e:  # noqa: BLE001
+                emit({"phase": "export", "log": f"No se pudo exportar {eid}: {e}"})
+                t = config.read_json(job / "video.json") or trace
+                t.setdefault("export_errors", []).append({"id": eid, "error": str(e)[:300]})
+                config.write_json_atomic(job / "video.json", t)
+        trace = config.read_json(job / "video.json") or trace
     emit({"phase": "done", "message": "Vídeo listo", "job_dir": str(job), "trace": trace})
     return trace
 
@@ -418,6 +486,9 @@ def params_from_trace(trace_path: Path) -> GenParams:
         negative_prompt=pr.get("negative_prompt"),
         fit_mode=pr.get("fit_mode", "auto"),
         end_image=str(job / t["end_image"].replace("_prepared", "")) if t.get("end_image") else None,
+        workflow=t.get("workflow", "i2v"),
+        end_strength=pr.get("end_strength") or 1.0,
+        aspect=pr.get("aspect") or "auto",
         mode=pr.get("mode"),
         low_ram=pr.get("low_ram"),
         extra=pr.get("extra") or {},

@@ -28,10 +28,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from ascv2 import __version__, admin, config, downloader, envs, keychain, manifest, setup_steps, sysinfo
+from ascv2 import __version__, admin, config, controls, downloader, envs, keychain, manifest, setup_steps, sysinfo
 from ascv2.bench import blind, decide, metrics, protocol
 from ascv2.paths import get_paths
-from ascv2.runner import GenParams, extract_last_frame, generate
+from ascv2.runner import GenerationError, GenParams, extract_last_frame, generate, resolved_settings
 from ascv2.tasks import Task, manager
 
 STATIC = Path(__file__).parent / "static"
@@ -96,6 +96,7 @@ def status():
             "model": manifest.engine_model(name), "models": spec.get("models", []),
             "capabilities": spec.get("capabilities", []), "presets": spec["presets"],
             "res_multiple": spec["res_multiple"], "frame_rule": spec["frame_rule"], "fps": spec.get("fps", 24),
+            "controls": controls.control_specs(name), "max_frames": spec.get("max_frames"),
             "enabled": cfg.get("engines", {}).get(name, {}).get("enabled", True),
             "smoke_test": cfg.get("engines", {}).get(name, {}).get("smoke_test"),
         }
@@ -104,14 +105,29 @@ def status():
         "config": cfg, "engines": engs, "presets": m["presets"], "dev": manifest.dev_mode(),
         "root": str(get_paths().root), "is_mac": sysinfo.IS_MAC,
         "llm_installed": manifest.is_installed("prompt-llm"),
+        "enhance": _enhance_status(),
         "active_tasks": [t.as_dict(0) for t in manager().active()],
     }
+
+
+def _enhance_status() -> dict:
+    from ascv2 import enhance
+
+    return enhance.status()
+
+
+@app.get("/api/formats")
+def api_formats():
+    from ascv2 import export
+
+    return export.catalog()
 
 
 @app.post("/api/config")
 async def set_config(request: Request):
     body = await request.json()
-    allowed = {"prompt_enhance", "enhance_backend", "seed_policy", "fixed_seed", "defaults", "engines"}
+    allowed = {"prompt_enhance", "enhance_backend", "seed_policy", "fixed_seed", "defaults", "engines",
+               "default_exports", "default_aspect"}
     patch = {k: v for k, v in body.items() if k in allowed}
     return config.update(patch)
 
@@ -470,13 +486,12 @@ def _upload_path(name: str | None) -> Path | None:
     return p
 
 
-@app.post("/api/generate")
-async def api_generate(request: Request):
-    b = await request.json()
+def _params_from_body(b: dict, require_prompt: bool = True) -> GenParams:
+    """Convierte la petición de la interfaz en GenParams (valida y da errores claros)."""
     img = _upload_path(b.get("upload"))
     if img is None:
-        raise HTTPException(400, "Elige una imagen")
-    if not (b.get("prompt") or "").strip():
+        raise HTTPException(400, "Elige una imagen" if b.get("workflow") != "flf" else "Elige el fotograma inicial")
+    if require_prompt and not (b.get("prompt") or "").strip():
         raise HTTPException(400, "Escribe qué quieres que pase en el vídeo")
     cfg = config.load()
     seed = b.get("seed")
@@ -484,36 +499,156 @@ async def api_generate(request: Request):
         seed = cfg["fixed_seed"] if cfg.get("seed_policy") == "fixed" else None
 
     def _num(v, f=int):
-        return None if v in ("", None) else f(v)
+        if v in ("", None):
+            return None
+        try:
+            return f(v)
+        except (TypeError, ValueError) as e:
+            raise HTTPException(400, f"Valor no válido: {v}") from e
 
     guide = b.get("guide_scale")
-    try:
-        guide = None if guide in ("", None) else float(guide)
-    except (TypeError, ValueError):
+    if guide not in ("", None) and not isinstance(guide, (int, float)):
         guide = str(guide)
-    p = GenParams(image=str(img), prompt=b["prompt"], engine=b.get("engine") or None, preset=b.get("preset", "draft"),
-                  model_id=b.get("model") or None, width=_num(b.get("width")), height=_num(b.get("height")),
-                  frames=_num(b.get("frames")), steps=_num(b.get("steps")), guide_scale=guide,
-                  seed=_num(seed), negative_prompt=b.get("negative_prompt") or None, fit_mode=b.get("fit_mode", "auto"),
-                  enhance=bool(b.get("enhance")), enhance_backend=cfg.get("enhance_backend", "auto"),
-                  end_image=str(_upload_path(b.get("end_upload"))) if b.get("end_upload") else None,
-                  mode=b.get("mode") or None, low_ram=b.get("low_ram"))
+    workflow = b.get("workflow") or "i2v"
+    if workflow not in ("i2v", "flf"):
+        raise HTTPException(400, "Flujo desconocido")
+    exports = b.get("exports") or []
+    if not isinstance(exports, list) or not all(isinstance(x, str) for x in exports):
+        raise HTTPException(400, "Formatos de salida no válidos")
+    known = {e["id"] for e in controls.formats()["exports"]}
+    if any(x not in known for x in exports):
+        raise HTTPException(400, "Formato de salida desconocido")
+    backend = b.get("enhance_backend") or cfg.get("enhance_backend", "auto")
+    fit = b.get("fit_mode", "auto")
+    if fit not in ("auto", "crop", "pad"):
+        raise HTTPException(400, "Ajuste no válido")
+    end = _upload_path(b.get("end_upload")) if b.get("end_upload") else None
+    if workflow == "flf" and end is None:
+        raise HTTPException(400, "Elige el fotograma final")
+    return GenParams(image=str(img), prompt=b.get("prompt") or "", engine=b.get("engine") or None,
+                     preset=b.get("preset", "draft") if b.get("preset") in ("draft", "final") else "draft",
+                     model_id=b.get("model") or None, width=_num(b.get("width")), height=_num(b.get("height")),
+                     frames=_num(b.get("frames")), steps=_num(b.get("steps")), guide_scale=guide,
+                     seed=_num(seed), negative_prompt=(b.get("negative_prompt") or "").strip() or None, fit_mode=fit,
+                     enhance=bool(b.get("enhance")), enhance_backend=backend,
+                     prompt_is_final=False,
+                     end_image=str(end) if end else None, workflow=workflow,
+                     end_strength=_num(b.get("end_strength"), float) or 1.0,
+                     aspect=b.get("aspect") or "auto", resolution=b.get("resolution") or None,
+                     duration_s=_num(b.get("duration_s"), float), exports=exports,
+                     mode=b.get("mode") or None, low_ram=b.get("low_ram"))
+
+
+def _engine_for(p: GenParams) -> str:
+    from ascv2.runner import resolve_engine
+
+    name = resolve_engine(p)
+    try:
+        manifest.engine(name)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"Motor desconocido: {name}") from e
+    return name
+
+
+@app.post("/api/estimate")
+async def api_estimate(request: Request):
+    """Ajustes resultantes (tamaño, fotogramas, duración) y riesgo de memoria, sin generar."""
+    b = await request.json()
+    p = _params_from_body(b, require_prompt=False)
+    name = _engine_for(p)
+    try:
+        st = await run_in_threadpool(resolved_settings, p, name)
+    except GenerationError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"engine": name, **st}
+
+
+@app.post("/api/generate")
+async def api_generate(request: Request):
+    b = await request.json()
+    p = _params_from_body(b)
+    name = _engine_for(p)
+    if p.workflow == "flf" and "flf" not in manifest.engine(name).get("capabilities", []):
+        raise HTTPException(400, "«Fotograma a fotograma» necesita el motor LTX")
+    try:  # errores de rango antes de encolar
+        await run_in_threadpool(resolved_settings, p, name)
+    except GenerationError as e:
+        raise HTTPException(400, str(e)) from e
 
     def run(task: Task):
         return generate(p, lambda d: task.update(**d), task.cancel)
 
-    title = f"{(b.get('engine') or b.get('preset', 'draft'))}: {b['prompt'][:50]}"
+    label = "Fotograma a fotograma" if p.workflow == "flf" else name
+    title = f"{label}: {p.prompt[:50]}"
     return _task_view(manager().submit("generate", title, run, lane="gpu"))
+
+
+def _vlm_image(path: Path | None) -> str | None:
+    """Copia PNG reducida (≤ 1024 px) para el modelo de visión: menos tokens y HEIC legible."""
+    if path is None:
+        return None
+    from ascv2.preprocess import _load_rgb
+
+    out = _uploads() / "_vlm" / f"{path.stem}.png"
+    if not out.exists():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        img = _load_rgb(path)
+        img.thumbnail((1024, 1024))
+        img.save(out, "PNG")
+    return str(out)
 
 
 @app.post("/api/enhance")
 async def api_enhance(request: Request):
     b = await request.json()
-    from ascv2.enhance import enhance
+    from ascv2 import enhance as enh
+    from ascv2.runner import resolve_engine
 
-    # El LLM local puede tardar: se ejecuta en un hilo para no congelar el servidor.
-    text, info = await run_in_threadpool(enhance, b.get("prompt", ""), config.load().get("enhance_backend", "auto"))
+    workflow = b.get("workflow") or "i2v"
+    engine = b.get("engine") or None
+    if engine is None:
+        engine = resolve_engine(GenParams(image="", prompt="", preset=b.get("preset", "draft")))
+    if workflow == "flf":
+        engine = "ltx"
+    images = [x for x in (await run_in_threadpool(_vlm_image, _upload_path(b.get("upload"))),
+                          await run_in_threadpool(_vlm_image, _upload_path(b.get("end_upload")))) if x]
+    backend = b.get("backend") or config.load().get("enhance_backend", "auto")
+    try:
+        # El modelo local puede tardar: se ejecuta en un hilo para no congelar el servidor.
+        text, info = await run_in_threadpool(enh.enhance, b.get("prompt", ""), backend, engine,
+                                             b.get("model") or None, workflow, images)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"No se pudo mejorar el texto: {e}") from e
     return {"prompt": text, "info": info}
+
+
+@app.post("/api/export")
+async def api_export(request: Request):
+    """Exporta un vídeo ya generado a uno o varios formatos (tarea en segundo plano)."""
+    b = await request.json()
+    job = _safe_in(get_paths().projects, b.get("job", ""))
+    if not (job / "video.json").exists():
+        raise HTTPException(404, "No encontrado")
+    ids = b.get("formats") or []
+    known = {e["id"] for e in controls.formats()["exports"]}
+    if not ids or not isinstance(ids, list) or any(x not in known for x in ids):
+        raise HTTPException(400, "Elige al menos un formato válido")
+    aspect = b.get("aspect")
+    if aspect is not None and aspect not in controls.aspects():
+        raise HTTPException(400, "Proporción desconocida")
+    from ascv2 import export
+
+    def run(task: Task):
+        done = []
+        for i, fid in enumerate(ids, 1):
+            if task.cancel.is_set():
+                break
+            task.update(message=f"Exportando {fid} ({i}/{len(ids)})…")
+            done.append(export.export_video(job, fid, aspect))
+        task.update(message="Exportación terminada")
+        return {"exports": done, "job": b.get("job")}
+
+    return _task_view(manager().submit("export", f"Exportar {b.get('job')}", run, lane="cpu"))
 
 
 # --- proyectos ---------------------------------------------------------------------------------
@@ -534,6 +669,11 @@ def _job_entry(vjson: Path) -> dict | None:
         "video_url": f"/files/{rel}/{t['output']['file']}", "json_url": f"/files/{rel}/video.json",
         "image_url": f"/files/{rel}/{t['input_image']['prepared_file']}",
         "comparison": t.get("comparison_with_original"), "has_audio": (t.get("output") or {}).get("has_audio"),
+        "workflow": t.get("workflow", "i2v"), "duration_s": (t.get("params") or {}).get("duration_s"),
+        "aspect": (t.get("params") or {}).get("aspect"),
+        "end_image_url": f"/files/{rel}/{t['end_image']}" if t.get("end_image") else None,
+        "exports": [{**e, "url": f"/files/{rel}/{e['file']}"} for e in t.get("exports", [])],
+        "enhancer": ((t.get("prompt") or {}).get("enhancer") or {}).get("backend"),
     }
 
 
@@ -756,7 +896,7 @@ def serve(port: int | None = None, open_browser: bool = True) -> None:
     print(f"ASCV2 {__version__} en {url}  (Ctrl+C para cerrar)")
     if open_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-    # El lanzador (ascv2.sh estado/cerrar) y «Abrir ASCV2.app» leen estos ficheros.
+    # El lanzador (ascv2.sh estado/cerrar, «Abrir ASCV2.command») lee estos ficheros.
     _RUN_FILES[:] = _write_run_files(paths.runtime, port)
     try:
         uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning", access_log=False)

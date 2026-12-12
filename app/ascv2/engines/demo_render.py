@@ -35,6 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--steps", type=int, default=4)
     ap.add_argument("--output", required=True)
     ap.add_argument("--step-delay", type=float, default=0.15)
+    ap.add_argument("--end-image", help="fundido hacia este fotograma (prueba de «Fotograma a fotograma»)")
     a = ap.parse_args(argv)
 
     rng = random.Random(a.seed)
@@ -55,6 +56,10 @@ def main(argv: list[str] | None = None) -> int:
     src = Image.open(a.image).convert("RGB").resize((a.width, a.height), Image.Resampling.LANCZOS)
     big = src.resize((a.width * 2, a.height * 2), Image.Resampling.LANCZOS)
     W, H = big.size
+    end = None
+    if a.end_image:
+        end = np.asarray(Image.open(a.end_image).convert("RGB").resize((a.width, a.height), Image.Resampling.LANCZOS),
+                         dtype=np.float32)
     cmd = [ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{a.width}x{a.height}", "-r", str(a.fps), "-i", "-",
            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
@@ -71,8 +76,10 @@ def main(argv: list[str] | None = None) -> int:
         cx = W / 2 + pan_x * W * e
         cy = H / 2 + pan_y * H * e
         box = (cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2)
-        frame = big.resize((a.width, a.height), Image.Resampling.BICUBIC, box=box)
-        proc.stdin.write(np.asarray(frame, dtype=np.uint8).tobytes())
+        frame = np.asarray(big.resize((a.width, a.height), Image.Resampling.BICUBIC, box=box), dtype=np.float32)
+        if end is not None:
+            frame = frame * (1 - e) + end * e
+        proc.stdin.write(np.clip(frame + 0.5, 0, 255).astype(np.uint8).tobytes())
     proc.stdin.close()
     rc = proc.wait()
     if rc != 0:

@@ -2,7 +2,7 @@
 
 Registros: `ASCV2/logs/lanzador.log` (arranque), `ASCV2/logs/servidor.log` (servidor web) y `log.txt` dentro de cada carpeta de vídeo.
 
-**Primer recurso si ASCV2 no se abre:** doble clic en **«Diagnóstico ASCV2»** (carpeta `ASCV2` del disco). Arranca ASCV2 en una ventana de Terminal y muestra el error en pantalla; mientras esa ventana siga abierta, ASCV2 funciona en `http://127.0.0.1:7861`.
+**Si ASCV2 no se abre:** mira la ventana de Terminal que abre «Abrir ASCV2»: el error aparece ahí mismo. Mientras esa ventana siga abierta, ASCV2 funciona en `http://127.0.0.1:7861`. Comando equivalente: `bash /Volumes/TU_DISCO/ASCV2/app/lanzador/ascv2.sh`.
 
 | Síntoma | Causa probable | Qué hacer |
 |---|---|---|
@@ -10,12 +10,17 @@ Registros: `ASCV2/logs/lanzador.log` (arranque), `ASCV2/logs/servidor.log` (serv
 | «El disco está en formato exFAT» | exFAT no admite bien enlaces ni permisos | Copia tus datos, formatea el disco como **APFS** en *Utilidad de Discos* y reinstala. |
 | «Abrir ASCV2» tarda 1–2 min en arrancar | Primer uso en este Mac o el disco se montó con otro nombre: se recrea el entorno | Normal; ocurre una vez por ubicación. Requiere internet solo si falta algo en la caché. |
 | No arranca y aparece un aviso | Ver `logs/lanzador.log` | Si dice que falta `uv`, ejecuta de nuevo el instalador (no borra modelos). |
-| Doble clic en «Abrir ASCV2» y no pasa nada; `127.0.0.1:7861` no responde (versión 1.0.0) | El lanzador 1.0.0 separaba el servidor y terminaba; macOS (launchd) cerraba el servidor al acabar la app | Corregido en 1.0.1: descarga el zip nuevo y ejecuta otra vez `Instalar ASCV2.command` eligiendo el **mismo disco** (no borra modelos ni proyectos). Mientras tanto, usa «Diagnóstico ASCV2» o en Terminal: `bash /Volumes/TU_DISCO/ASCV2/app/lanzador/ascv2.sh`. |
-| macOS pregunta si «Abrir ASCV2» puede acceder a archivos de un volumen extraíble | Protección de privacidad (TCC) para discos externos | Pulsa **Permitir**. Si lo denegaste: *Ajustes del Sistema → Privacidad y seguridad → Archivos y carpetas* (o *Acceso total al disco*) y activa «Abrir ASCV2». |
+| «Abrir ASCV2» (la mini-app de 1.0.x) no hace nada y no aparece en *Privacidad y seguridad* | El applet de AppleScript de 1.0.1 no obtenía en algunos Mac el permiso para el disco externo | Corregido en 2.0: actualiza con `Instalar ASCV2.command` (opción **Actualizar**). El nuevo «Abrir ASCV2» abre Terminal, que ya tiene ese permiso. |
+| macOS pregunta si **Terminal** puede acceder a archivos de un volumen extraíble | Protección de privacidad (TCC) para discos externos | Pulsa **Permitir**. Si lo denegaste: *Ajustes del Sistema → Privacidad y seguridad → Archivos y carpetas → Terminal* y activa «Volúmenes extraíbles». |
+| Al hacer doble clic en «Abrir ASCV2» se abre y se cierra una ventana | ASCV2 ya estaba abierto (en otra ventana de Terminal) | Normal: solo abre el navegador. |
+| «Fotograma a fotograma» tiene el botón desactivado | Falta el motor LTX | Pulsa *LTX-2.3 int4* (≈29 GB, sin cuenta) en esa pestaña o instala LTX-2.5 desde el Gestor de modelos. |
+| Aviso rojo de memoria al subir la duración | La carga estimada supera con mucho lo probado en 24 GB | Baja a Borrador, acorta la duración o usa «Continuar desde el último fotograma» para alargar por partes. |
+| Un formato de salida aparece como «no disponible» | El ffmpeg de ASCV2 no trae ese codificador | Usa MP4 H.264 (siempre disponible). ASCV2 prueba también el codificador por hardware de Apple (VideoToolbox). |
+| La mejora del texto tarda la primera vez | Se instala `mlx-vlm` en el entorno *enhance* y se carga el modelo | Normal una vez (1–3 min); después tarda segundos. |
 | Descarga de LTX-2.5 falla con «acceso restringido» | No has aceptado la licencia en Hugging Face o el token no es válido | Acepta las condiciones en la página del modelo, crea un token *read* y pégalo en *Gestor de modelos → Token*. |
 | Descarga interrumpida | Red o cierre de la app | Vuelve a pulsar *Descargar*: continúa donde iba (`.part` + cabecera Range). |
 | «La huella SHA-256 no coincide» / *Verificar* marca ficheros dañados | Archivo dañado | Pulsa *Descargar* en ese modelo: se borran y vuelven a bajar exactamente los ficheros dañados. CLI: `ascv2 models verify ID` y `ascv2 models download ID`. |
-| Cerraste la pestaña del navegador | ASCV2 sigue abierto (icono en el Dock) | Doble clic otra vez en «Abrir ASCV2» o clic en su icono del Dock: abre de nuevo la interfaz. |
+| Cerraste la pestaña del navegador | ASCV2 sigue abierto (ventana de Terminal) | Doble clic otra vez en «Abrir ASCV2»: abre de nuevo la interfaz. |
 | Prueba automática de Wan 5B q4 falla con error de claves/pesos | La cuantización publicada no encaja con esta versión de mlx-video | Instala el respaldo **wan5b-q4-conv** (pesos oficiales convertidos en tu Mac) desde el Gestor de modelos, o usa wan5b-q8. |
 | Presión de memoria **roja** / swap > 5 GB / el Mac va a tirones | El modelo no cabe holgado en 24 GB | Cierra apps; usa q4; baja resolución o fotogramas; con LTX deja `--low-ram`; amplía el límite de GPU (*Ajustar*) hasta reiniciar. |
 | `[METAL] Command buffer execution failed: Insufficient Memory` | Límite de memoria de GPU alcanzado | Igual que arriba; `ascv2 gpu-limit` muestra el valor sugerido. |

@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "updated": "2026-12-12",
+  "notes": "Proporciones y tamaños habituales recomendados por cada red social en sus centros de ayuda para creadores (YouTube «Recommended upload encoding settings», TikTok, Instagram/Facebook (Meta), X, LinkedIn, Pinterest). Las redes cambian sus especificaciones: H.264 en MP4 con audio AAC es el formato que todas aceptan. Escalar a 1080 no añade detalle (interpolación Lanczos); sirve para que la red no vuelva a escalar el vídeo con peor calidad.",
+  "aspects": {
+    "auto": {
+      "label": "Como la foto",
+      "ratio": null,
+      "orientation": "auto",
+      "networks": [],
+      "help": "Usa la proporción de tu foto (horizontal, vertical o cuadrada) sin recortar nada."
+    },
+    "16:9": {
+      "label": "16:9 horizontal",
+      "ratio": [16, 9],
+      "orientation": "horizontal",
+      "networks": ["YouTube", "Vimeo", "X (Twitter)", "LinkedIn", "Facebook", "Televisión y presentaciones"],
+      "help": "El formato de pantalla panorámica: YouTube normal, televisión, ordenador."
+    },
+    "9:16": {
+      "label": "9:16 vertical",
+      "ratio": [9, 16],
+      "orientation": "vertical",
+      "networks": ["TikTok", "Instagram Reels e Historias", "YouTube Shorts", "Facebook Reels", "Snapchat", "WhatsApp Estados"],
+      "help": "Pantalla completa del móvil en vertical: TikTok, Reels, Shorts e Historias."
+    },
+    "1:1": {
+      "label": "1:1 cuadrado",
+      "ratio": [1, 1],
+      "orientation": "square",
+      "networks": ["Instagram (feed)", "Facebook (feed)", "LinkedIn", "X (Twitter)"],
+      "help": "Cuadrado: se ve completo en el muro de casi todas las redes."
+    },
+    "4:5": {
+      "label": "4:5 vertical de muro",
+      "ratio": [4, 5],
+      "orientation": "vertical",
+      "networks": ["Instagram (feed)", "Facebook (feed)", "LinkedIn"],
+      "help": "Vertical moderado: es el que más ocupa en el muro de Instagram y Facebook sin recortarse."
+    },
+    "2:3": {
+      "label": "2:3 vertical",
+      "ratio": [2, 3],
+      "orientation": "vertical",
+      "networks": ["Pinterest"],
+      "help": "El formato recomendado para pines de vídeo de Pinterest."
+    },
+    "21:9": {
+      "label": "21:9 panorámico cine",
+      "ratio": [21, 9],
+      "orientation": "horizontal",
+      "networks": ["YouTube (con bandas negras)", "Presentaciones de cine"],
+      "help": "Panorámico de cine (aspecto «scope»). En la mayoría de pantallas se verá con bandas."
+    }
+  },
+  "sizes": {
+    "native": {"label": "Tamaño nativo del modelo", "short_side": null, "help": "Sin reescalar: la resolución exacta que generó el modelo."},
+    "1080": {"label": "Full HD (lado corto 1080 px)", "short_side": 1080, "help": "El tamaño que recomiendan YouTube, TikTok, Instagram y Facebook (p. ej. 1920×1080 o 1080×1920)."},
+    "720": {"label": "HD (lado corto 720 px)", "short_side": 720, "help": "Más ligero: WhatsApp, X, correo electrónico."},
+    "480": {"label": "Pequeño (lado corto 480 px)", "short_side": 480, "help": "Para GIF y mensajería."}
+  },
+  "codecs": {
+    "h264": {
+      "label": "MP4 · H.264",
+      "ext": "mp4",
+      "encoders": ["libx264", "h264_videotoolbox"],
+      "audio": "aac",
+      "networks": ["YouTube", "TikTok", "Instagram", "Facebook", "X (Twitter)", "LinkedIn", "Pinterest", "WhatsApp", "Vimeo"],
+      "help": "El formato universal: lo aceptan todas las redes, móviles y editores. Si dudas, usa este."
+    },
+    "hevc": {
+      "label": "MP4 · HEVC (H.265)",
+      "ext": "mp4",
+      "encoders": ["libx265", "hevc_videotoolbox"],
+      "audio": "aac",
+      "networks": ["YouTube", "Apple (iPhone, Fotos, Keynote)", "Vimeo"],
+      "help": "A igual calidad ocupa aproximadamente la mitad que H.264 (Sullivan et al., 2012). Ideal para guardar o compartir entre dispositivos Apple; algunos navegadores y webs no lo reproducen."
+    },
+    "prores": {
+      "label": "MOV · ProRes 422 HQ",
+      "ext": "mov",
+      "encoders": ["prores_ks", "prores_videotoolbox", "prores"],
+      "audio": "pcm_s16le",
+      "networks": ["Edición: Final Cut Pro, DaVinci Resolve, Premiere"],
+      "help": "Calidad de edición profesional (10 bits, casi sin pérdida). Ocupa mucho: no es para subir a redes."
+    },
+    "vp9": {
+      "label": "WebM · VP9",
+      "ext": "webm",
+      "encoders": ["libvpx-vp9"],
+      "audio": "libopus",
+      "networks": ["Webs (HTML5)", "YouTube"],
+      "help": "Formato abierto para páginas web."
+    },
+    "gif": {
+      "label": "GIF animado",
+      "ext": "gif",
+      "encoders": ["gif"],
+      "audio": null,
+      "fps": 15,
+      "max_short_side": 480,
+      "networks": ["WhatsApp", "Slack", "Webs y correo"],
+      "help": "Se reproduce en cualquier sitio, sin sonido y con colores limitados (256). Mejor en clips cortos."
+    }
+  },
+  "exports": [
+    {"id": "h264@1080", "codec": "h264", "size": "1080", "recommended": true},
+    {"id": "h264@720", "codec": "h264", "size": "720"},
+    {"id": "h264@native", "codec": "h264", "size": "native"},
+    {"id": "hevc@1080", "codec": "hevc", "size": "1080"},
+    {"id": "prores@native", "codec": "prores", "size": "native"},
+    {"id": "vp9@1080", "codec": "vp9", "size": "1080"},
+    {"id": "gif@480", "codec": "gif", "size": "480"}
+  ]
+}

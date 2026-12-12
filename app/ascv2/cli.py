@@ -67,6 +67,8 @@ def cmd_animate(a) -> int:
                   width=a.width, height=a.height, frames=a.frames, steps=a.steps, guide_scale=_guide(a.guide),
                   seed=a.seed, negative_prompt=a.negative, fit_mode=a.fit, enhance=a.enhance,
                   end_image=a.end_image, mode=a.mode, out_dir=a.out, project=a.project,
+                  workflow="flf" if a.flf else "i2v", end_strength=a.end_strength, aspect=a.aspect,
+                  resolution=a.resolution, duration_s=a.duration, exports=a.export,
                   low_ram=None if a.low_ram is None else a.low_ram == "on")
     try:
         t = generate(p, _printer())
@@ -85,6 +87,25 @@ def cmd_animate(a) -> int:
     if t["memory"]["flags"]:
         print(f"  ⚠ Aviso de memoria: {', '.join(t['memory']['flags'])}")
     return 0
+
+
+def cmd_export(a) -> int:
+    from ascv2 import export
+
+    if not a.formats:
+        for e in export.catalog()["exports"]:
+            ok = f"({e['encoder']})" if e["available"] else "(no disponible en este ffmpeg)"
+            print(f"  {e['id']:<16} {e['label']} {ok}\n      {', '.join(e['networks'])}")
+        return 0
+    rc = 0
+    for fid in a.formats:
+        try:
+            r = export.export_video(Path(a.job), fid)
+            print(f"✓ {fid}: {Path(a.job) / r['file']} ({r['width']}×{r['height']}, {r['encoder']})")
+        except export.ExportError as e:
+            print(f"✗ {fid}: {e}", file=sys.stderr)
+            rc = 1
+    return rc
 
 
 def cmd_regenerate(a) -> int:
@@ -349,6 +370,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--fit", choices=["auto", "crop", "pad"], default="auto")
     s.add_argument("--enhance", action="store_true", help="mejora el prompt (LLM local o plantilla)")
     s.add_argument("--end-image", help="fotograma final (solo LTX)")
+    s.add_argument("--flf", action="store_true",
+                   help="fotograma a fotograma: vídeo del --image al --end-image (Fase 2, LTX, mín. 5 s)")
+    s.add_argument("--end-strength", type=float, default=1.0, help="fidelidad al fotograma final (1.0 alta, 0.7 media)")
+    s.add_argument("--aspect", default="auto", help="auto, 16:9, 9:16, 1:1, 4:5, 2:3 o 21:9")
+    s.add_argument("--resolution", choices=["smoke", "draft", "final"], help="área de otro preset")
+    s.add_argument("--duration", type=float, help="segundos (se ajusta a la regla de fotogramas del motor)")
+    s.add_argument("--export", action="append", default=[], help="formato extra (p. ej. h264@1080); repetible")
     s.add_argument("--mode", choices=["distilled", "two-stage", "one-stage", "two-stages-hq"], help="solo LTX")
     s.add_argument("--low-ram", choices=["on", "off"], help="solo LTX (por defecto on)")
     s.add_argument("--project", help="subcarpeta de projects/")
@@ -368,6 +396,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("video")
     s.add_argument("out")
     s.set_defaults(fn=cmd_lastframe)
+
+    s = sub.add_parser("export", help="exporta un vídeo generado a otro formato (redes sociales, edición)")
+    s.add_argument("job", help="carpeta del vídeo (la que contiene video.json)")
+    s.add_argument("formats", nargs="*", help="ids de formats.json (sin nada: lista los disponibles)")
+    s.set_defaults(fn=cmd_export)
 
     s = sub.add_parser("serve", help="abre la interfaz web local")
     s.add_argument("--port", type=int)

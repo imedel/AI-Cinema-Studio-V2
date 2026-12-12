@@ -8,7 +8,8 @@
 | Reproducible | Cada entorno se instala desde su `uv.lock` (`uv sync --frozen`). Los modelos se fijan a un **commit** de Hugging Face y se verifican con **SHA-256** (archivos LFS) o SHA-1 git (resto) → `models/models.lock.json`. El código de los motores se fija por commit (`engine_packages` en `models.json`). |
 | Autorreparable | `envs/<env>/.ascv2_stamp.json` guarda la ruta y el hash del lock. Si el disco cambia de punto de montaje o cambia el lock, el entorno se recrea (primero `--offline` desde la caché de uv del disco). |
 | Aislamiento de dependencias | Un entorno por familia de motor (`core`, `wan`, `ltx`, `enhance`, `eval`): mlx-video y ltx-2-mlx fijan versiones de MLX distintas y el entorno de métricas necesita PyTorch. |
-| Sin terminal para el usuario | Instalador `.command`, lanzador `.app`, interfaz web en español, asistente. «Abrir ASCV2.app» es un applet AppleScript que **permanece abierto** (icono en el Dock) mientras el servidor vive como proceso hijo del lanzador: un doble clic con ASCV2 ya abierto solo reabre el navegador; *Salir* apaga el servidor (`ascv2.sh cerrar`); si se apaga desde la web, el applet se cierra solo (`ascv2.sh estado` cada 5 s). El servidor nunca se separa (`nohup`): launchd mata el grupo de procesos de una app cuando su proceso principal termina. |
+| Arranque fiable | Instalador `.command`, lanzador **«Abrir ASCV2.command»** (2.0), interfaz web en español, asistente. El lanzador abre Terminal y ejecuta `ascv2.sh` en primer plano: el servidor es hijo del lanzador y nunca se separa (`nohup`), así que vive mientras la ventana siga abierta y muere con ella (SIGHUP). Se abandonó el applet AppleScript de 1.0.1 porque en algunos Mac no arrancaba el servidor ni aparecía en *Privacidad y seguridad*; Terminal ya tiene el permiso TCC de volúmenes extraíbles. `ascv2.sh` sale con código 10 si ASCV2 ya estaba abierto (solo abre el navegador y la ventana se cierra sola); `estado` / `cerrar` consultan `runtime/servidor.{pid,port}` (`ps -ww` para que la ruta larga no se recorte). |
+| Actualización sin desinstalar | `instalar.sh` busca `/Volumes/*/ASCV2`, ofrece «Actualizar», apaga ASCV2 por `/api/shutdown`, sustituye `app/` y el lanzador y conserva `models/`, `envs/`, `projects/`, `config.json` (se fusiona con los valores por defecto nuevos) y el token. Cada entorno guarda el SHA-256 de su `uv.lock`: si cambió, se reinstala solo (core al arrancar; los demás en su primer uso). |
 | Trazabilidad | `video.json` por vídeo (sección 4). |
 | Seguridad | Servidor solo en `127.0.0.1`; middleware que rechaza `Host` ajenos (anti DNS-rebinding), exige cabecera `X-ASCV2` y `Origin` local en peticiones que modifican (anti CSRF); rutas validadas contra *path traversal*; subidas verificadas con Pillow y limitadas a 60 MB; token de HF en el Llavero (`keyring`); comandos guardados con `${ASCV2_ROOT}` en vez de rutas absolutas; las operaciones que escriben en disco (prueba de velocidad) o piden contraseña solo por POST; las esperas largas (diálogo de administrador, LLM) fuera del bucle de eventos. |
 
@@ -28,14 +29,18 @@ app/
 │   ├── engines/         wan.py (wan5b, fastwan, wan14b) · ltx.py · demo.py
 │   ├── runner.py        generación: comando, progreso, memoria, trazas, regeneración, comparación
 │   ├── monitor.py       presión de memoria, swap, /usr/bin/time -l, caffeinate, ffprobe vía ffmpeg
-│   ├── enhance.py       mejora de prompt (Qwen3-4B en MLX o plantilla)
+│   ├── controls.py      límites por motor (duración 3 s → máx.), proporciones, riesgo de memoria, validación de rangos
+│   ├── export.py        exportación con ffmpeg (H.264/HEVC/ProRes/VP9/GIF) con detección de codificadores
+│   ├── enhance.py       mejora de prompt por motor: Qwen3-VL (mira la foto) → Qwen3-4B → plantilla
 │   ├── setup_steps.py   preparación, conversión y prueba automática
-│   ├── tasks.py         cola: carril «gpu» (1 trabajo a la vez) y carril «io» (descargas)
+│   ├── tasks.py         cola: carril «gpu» (1 trabajo a la vez), «io» (descargas) y «cpu» (exportaciones)
 │   ├── bench/           protocolo, métricas, evaluación ciega, decisión
 │   ├── admin.py         acciones con contraseña (límite de GPU, Spotlight) vía osascript
 │   ├── cli.py           CLI `ascv2`
 │   └── web/             FastAPI + SPA (HTML/CSS/JS sin dependencias, modo oscuro)
-├── engine_scripts/  se ejecutan DENTRO del entorno del motor: fastwan_dmd.py, enhance_prompt.py, eval_metrics.py
+├── engine_scripts/  se ejecutan DENTRO del entorno del motor: fastwan_dmd.py, enhance_prompt.py, enhance_vlm.py, eval_metrics.py
+├── prompts/         instrucciones de sistema oficiales por motor (Wan2.2, LTX-2.3, LTX-2.5) + fotograma a fotograma
+├── formats.json     proporciones, tamaños, códecs y redes sociales
 ├── envs/<env>/      pyproject.toml + uv.lock de cada entorno
 ├── benchmark/       prompts.json del protocolo (10 casos × prompt simple/detallado)
 └── models.json      manifiesto
@@ -51,7 +56,7 @@ tumba la interfaz, y se puede medir la memoria pico del proceso con `/usr/bin/ti
 |---|---|---|
 | `wan5b` | `engine_scripts/wan_run.py` → `mlx_video.models.wan_2.generate` | TI2V-5B: VAE de compresión 4×16×16 → resolución múltiplo de 32 y fotogramas 4n+1; 24 fps; `--tiling` para el VAE. |
 | `fastwan` | `engine_scripts/fastwan_dmd.py` → mlx-video | Sustituye el planificador por uno DMD de 3 pasos (σ 1→0,757→0,522→0), CFG desactivado (guía 1). |
-| `ltx` | `envs/ltx/bin/ltx-2-mlx generate` | `--distilled` (8+3 pasos) y `--low-ram` por defecto; múltiplos de 64 y 8k+1 fotogramas; fotograma final con `--image fin.png <último> 1.0`; LTX-2.3 int4 usa Gemma-3-12B 4 bit como codificador de texto. |
+| `ltx` | `envs/ltx/bin/ltx-2-mlx generate` | `--distilled` (8+3 pasos) y `--low-ram` por defecto; múltiplos de 64 y 8k+1 fotogramas; fotograma final con `--image fin.png last <fuerza> guide` (Fase 2); LTX-2.3 int4 usa Gemma-3-12B 4 bit como codificador de texto. |
 | `wan14b` | `engine_scripts/wan_run.py` → mlx-video | MoE de dos expertos (ruido alto/bajo) → guía `"3.5,3.5"`; 16 fps; se descarta el primer fotograma latente. |
 | `demo` | `ascv2.engines.demo_render` | Ken Burns determinista sin IA, solo en modo desarrollo/pruebas. |
 
@@ -66,11 +71,52 @@ Resolución: se respeta la orientación de la foto (16:9 ↔ 9:16) y el área ba
 máxima del modelo (p. ej. 928×928 en Wan 5B final, cuyo máximo es 1280×704). Algunos modelos limitan
 los modos (`modes` en el manifiesto: LTX-2.3 int4 solo trae el transformer destilado). Fotogramas: `snap_frames` (4n+1 o 8k+1).
 
+### 3.1 Duración, proporción y memoria (2.0)
+
+| Motor | fps | Fotogramas | Duración | Fuente |
+|---|---|---|---|---|
+| FastWan / Wan 5B | 24 | 73 → 121 (4n+1) | 3 → 5,04 s | `frame_num=121`, `sample_fps=24` en `wan/configs/wan_ti2v_5B.py` (Wan2.2) |
+| Wan A14B | 16 | 49 → 81 (4n+1) | 3,06 → 5,06 s | `frame_num=81`, `sample_fps=16` en `wan/configs` (Wan2.2) |
+| LTX | 24 | 73 → 481 (8k+1) | 3 → 20 s | `--auto-duration` 1–20 s en `docs/PIPELINES.md` de ltx-2-mlx |
+| LTX · fotograma a fotograma | 24 | 121 → 481 | 5 → 20 s | mínimo pedido para la Fase 2 |
+
+**Proporción:** `controls.aspect_size` calcula ancho y alto para la proporción elegida conservando
+(sin superar) el área del preset, redondeando hacia abajo al múltiplo del motor.
+
+**Riesgo de memoria:** se estima la carga del transformer en tokens latentes
+(⌈W/s⌉·⌈H/s⌉·((F−1)/t+1), con s×t = 32×4 en Wan 5B —VAE 16×16×4 + parche 2×2—, 16×4 en Wan A14B y
+32×8 en LTX) y se compara con la mayor configuración predefinida del motor. ≤ 1,05 = dentro de lo
+probado; ≤ 1,6 = aviso; > 1,6 = riesgo alto. Es una heurística orientativa (la atención crece más que
+linealmente con los tokens), no una medida; la medida real queda en `memory` del `video.json`.
+
+### 3.2 Mejora del texto por motor (2.0)
+
+| Estilo | Motor | Instrucciones |
+|---|---|---|
+| `wan` / `wan_vacio` | FastWan, Wan 5B, Wan A14B | `I2V_A14B_EN_SYS_PROMPT` / `…_EMPTY_…` de `wan/utils/system_prompt.py` (Wan2.2, Apache-2.0) |
+| `ltx23` | LTX-2.3 | `gemma_i2v_system_prompt.txt` (ltx-2-mlx `fb838fb`, MIT) |
+| `ltx25` | LTX-2.5 | `gemma4_i2v_system_prompt.txt` (ltx-2-mlx `fb838fb`, MIT) |
+| `flf` | Fotograma a fotograma | `prompts/flf.txt` (ASCV2, mismas reglas que LTX aplicadas a dos fotogramas) |
+
+Vías: `vlm` (Qwen3-VL-4B-Instruct 4 bit con `mlx-vlm`, recibe la imagen o las dos imágenes reducidas a
+≤ 1024 px, como los mejoradores oficiales de Wan2.2 y LTX), `llm` (Qwen3-4B de texto con una nota de
+que no ve la imagen) y `plantilla`. Temperatura 0. La traza guarda vía, estilo, modelo, commit y
+fichero de instrucciones.
+
+### 3.3 Exportación (2.0)
+
+`export.py` usa el ffmpeg portátil y comprueba sus codificadores (`-encoders`) antes de usarlos:
+H.264 libx264 CRF 18 → `h264_videotoolbox`; HEVC libx265 CRF 20 `hvc1` → `hevc_videotoolbox`; ProRes
+422 HQ `prores_ks` perfil 3 → `prores_videotoolbox`; VP9 `libvpx-vp9` CRF 30; GIF con
+`palettegen/paletteuse` a 15 fps. Escalado Lanczos; con una proporción exacta se recorta el sobrante
+(≤ 3 %) para entregar tamaños estándar (1080×1920, 1080×1350…). Cada exportación se anota en
+`video.json → exports` (códec, codificador, tamaño, SHA-256, comando).
+
 ## 4. Trazabilidad (`video.json`)
 
-`ascv2_version`, motor y preset; `model` (id, repo, **commit de los pesos**, cuantización); software
+`ascv2_version`, `workflow` (`i2v` o `flf`), motor y preset; `model` (id, repo, **commit de los pesos**, cuantización); software
 del motor (paquete y commit); `environment.uv_lock_sha256`; `params` (semilla, resolución,
-fotogramas, fps, pasos, guía, modo…); `prompt` (original, usado, si se mejoró y con qué); imagen de
+fotogramas, fps, duración, proporción, pasos, guía, modo, fuerza del fotograma final, riesgo de memoria estimado…); `prompt` (original, usado, si se mejoró y con qué); imagen de
 entrada (tamaños, modo de ajuste, SHA-256 de original y preparada); `timing` (total, generación,
 s/paso); `memory` (presión máxima y muestras, swap inicial/pico/incremento, RSS máximo y *peak memory
 footprint* de `/usr/bin/time -l`, banderas `presion_roja` y `swap_mayor_5GB`); `system` (chip, macOS,
@@ -91,7 +137,7 @@ swap > 5 GB.
 
 ## 6. Fases futuras (preparado)
 
-- **Fotograma final** (LTX, ya disponible) y **encadenado** por último fotograma (ya disponible).
+- **Fotograma a fotograma** (Fase 2, LTX) y **encadenado** por último fotograma: disponibles.
 - **Audio**: LTX-2.x genera audio; `output.has_audio` lo registra.
 - **Escalado**: el entorno `enhance` y la cola de tareas admiten nuevos pasos de post-proceso.
 - **Firma**: el lanzador se crea localmente; para distribución pública faltaría firma y notarización.

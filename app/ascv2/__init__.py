@@ -1,3 +1,3 @@
-"""AI Studio Cinema V2 (ASCV2) — Fase 1: Image-to-Video local en Apple Silicon."""
+"""AI Studio Cinema V2 (ASCV2) — Imagen a vídeo y fotograma a fotograma en local (Apple Silicon)."""
 
-__version__ = "1.0.1"
+__version__ = "2.0.0"

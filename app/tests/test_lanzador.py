@@ -1,7 +1,7 @@
 """Lanzador: subcomandos estado/cerrar de ascv2.sh y ficheros servidor.pid/servidor.port.
 
-Corrige el fallo «Abrir ASCV2 no arranca nada»: el servidor ya no se separa del lanzador
-(launchd lo mataba al terminar la app), y el applet consulta `ascv2.sh estado`.
+Desde 2.0.0 el lanzador es «Abrir ASCV2.command» (Terminal), el mismo camino que funcionaba
+con «Diagnóstico ASCV2»: el applet de AppleScript de 1.0.1 no arrancaba en algunos Mac.
 """
 from __future__ import annotations
 
@@ -103,11 +103,53 @@ def test_no_borra_pid_de_otro_servidor(tmp_path):
     assert files[0].exists() and not files[1].exists()
 
 
-def test_applet_stay_open_en_crear_app():
-    s = (APP / "lanzador" / "crear_app.sh").read_text()
-    assert "osacompile -s" in s and "on reopen" in s and "on idle" in s and "continue quit" in s
-    assert "property " not in s.split("lanzador.applescript")[1].split("EOF")[1]
-    assert "Diagnóstico ASCV2.command" in s
+def test_crear_lanzador_command(tmp_path):
+    root = tmp_path / "ASCV2"
+    root.mkdir(exist_ok=True)
+    (root / "Abrir ASCV2.app" / "Contents").mkdir(parents=True)
+    (root / "Diagnóstico ASCV2.command").write_text("viejo")
+    r = subprocess.run(["bash", str(APP / "lanzador" / "crear_app.sh"), str(root)],
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    cmd = root / "Abrir ASCV2.command"
+    assert cmd.exists() and os.access(cmd, os.X_OK)
+    assert not (root / "Abrir ASCV2.app").exists()
+    assert not (root / "Diagnóstico ASCV2.command").exists()
+    txt = cmd.read_text()
+    assert 'app/lanzador/ascv2.sh' in txt and '"$CODE" = 10' in txt
+    assert subprocess.run(["bash", "-n", str(cmd)]).returncode == 0
+    assert "osacompile" not in (APP / "lanzador" / "crear_app.sh").read_text()
+
+
+def test_ya_abierto_sale_con_10(tmp_path):
+    """Con ASCV2 ya abierto, el lanzador solo abre el navegador y sale con 10."""
+    import http.server
+    import threading
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"ascv2": "2.0.0"}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    httpd = http.server.HTTPServer(("127.0.0.1", 0), H)
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    try:
+        root = _raiz(tmp_path)
+        (root / "runtime" / "servidor.port").write_text(f"{httpd.server_address[1]}\n")
+        if not Path("/usr/bin/curl").exists():
+            pytest.skip("requiere /usr/bin/curl")
+        assert _run(root, "estado").stdout.strip() == "abierto"
+        r = _run(root)
+        assert r.returncode == 10, r.stdout + r.stderr
+    finally:
+        httpd.shutdown()
 
 
 if __name__ == "__main__":

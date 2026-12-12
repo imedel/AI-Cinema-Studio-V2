@@ -1,9 +1,13 @@
-# AI Studio Cinema V2 (ASCV2) · Fase 1
+# AI Studio Cinema V2 (ASCV2) · versión 2.0 (Fase 1 + Fase 2)
 
-**Animar una foto a partir de un texto (Image-to-Video), 100 % en local, en un Mac con Apple Silicon.**
-Implementación completa de la *Fase 1 ASCV2* (Etapas 0–6 del plan): instalación portátil en un SSD
-Thunderbolt, cuatro motores de vídeo sobre MLX, interfaz web en español con modo oscuro, asistente de
-primer arranque, gestor de modelos, trazabilidad por vídeo y protocolo de evaluación comparativa.
+**Animar una foto a partir de un texto (Image-to-Video) y crear vídeos que van de un fotograma a
+otro, 100 % en local, en un Mac con Apple Silicon.**
+*Fase 1* (Etapas 0–6 del plan): instalación portátil en un SSD Thunderbolt, cuatro motores de vídeo
+sobre MLX, interfaz web en español con modo oscuro, asistente, gestor de modelos, trazabilidad y
+evaluación comparativa. *Versión 2.0*: opciones avanzadas explicadas, duración de 3 s al máximo de
+cada modelo, proporciones y formatos para redes sociales, mejora del texto adaptada al motor (mirando
+la foto) y **Fase 2 · Fotograma a fotograma** (vídeo del fotograma 1 al 2, de 5 a 20 s, con LTX).
+Ver [CHANGELOG](CHANGELOG.md).
 
 ```
 ascv2 animate --image foto.png --prompt "la cámara se acerca mientras sonríe" --engine wan5b --preset final
@@ -36,21 +40,28 @@ la instalación y las descargas.
    - descarga **uv 0.11.32** y verifica su **SHA-256** fijado;
    - instala un **Python 3.12 autónomo** *dentro del disco* (python-build-standalone);
    - crea el entorno principal desde `uv.lock` (versiones exactas, reproducible);
-   - crea **«Abrir ASCV2.app»** en el propio disco (sin cuarentena), lo excluye de Time Machine y de
-     Spotlight, abre la app y **comprueba que la interfaz responde** (si no, muestra el error).
+   - crea **«Abrir ASCV2.command»** en el propio disco (sin cuarentena), lo excluye de Time Machine y de
+     Spotlight, lo abre en Terminal y **comprueba que la interfaz responde** (si no, muestra el error).
 4. En el navegador se abre el **asistente de 7 pasos** (semáforo del equipo → paquete
    Básico/Recomendado/Completo → licencias y token de Hugging Face en el Llavero → descargas
    reanudables y verificadas → preparación → prueba automática → listo).
 
-A partir de ahí: **doble clic en «Abrir ASCV2»** dentro de la carpeta del disco.
-Volver a ejecutar el instalador **actualiza la app** sin tocar modelos, proyectos ni configuración.
+A partir de ahí: **doble clic en «Abrir ASCV2»** dentro de la carpeta del disco. Se abre una ventana
+de **Terminal** que arranca ASCV2 y el navegador; déjala abierta (⌘M para minimizarla). Cerrar esa
+ventana, pulsar Ctrl+C en ella o *Ayuda → Cerrar ASCV2* cierra ASCV2.
+
+**Actualizar desde 1.x:** descomprime el zip nuevo y abre `Instalar ASCV2.command`. Detecta tu
+instalación en el disco externo, ofrece **«Actualizar»**, cierra ASCV2 si estaba abierto, sustituye
+solo la carpeta `app/` y el lanzador, y conserva modelos, entornos, proyectos, configuración y token.
+Los entornos cuyo `uv.lock` cambió se reinstalan solos en el siguiente arranque o uso. No hay que
+desinstalar nada.
 
 Estructura en el disco (sección 4 del plan):
 
 ```
 ASCV2/
-├── Abrir ASCV2.app      lanzador (applet que permanece en el Dock; Salir = cerrar ASCV2)
-├── Diagnóstico ASCV2.command   arranca en Terminal mostrando cualquier error
+├── Abrir ASCV2.command  lanzador (ventana de Terminal; mientras esté abierta, ASCV2 funciona)
+├── LEEME.txt
 ├── runtime/             uv, Python 3.12, ffmpeg, cachés
 ├── envs/                core · wan · ltx · enhance · eval  (se autorreparan desde uv.lock)
 ├── models/              pesos + models.lock.json (commit fijado + SHA-256 por archivo)
@@ -63,8 +74,12 @@ ASCV2/
 ## 2. Uso
 
 **Interfaz web** (`http://127.0.0.1:7861`, solo accesible desde tu Mac): pestañas *Estudio*,
-*Proyectos*, *Gestor de modelos*, *Evaluación* y *Ayuda*. Arrastra una foto, describe el movimiento
-(en español; hay mejora opcional del prompt), elige *Borrador* o *Final* y pulsa **Generar vídeo**.
+*Fotograma a fotograma*, *Proyectos*, *Gestor de modelos*, *Evaluación* y *Ayuda*. Arrastra una foto,
+describe el movimiento (en español; la mejora del texto lo adapta al motor), elige *Borrador* o
+*Final*, la **proporción** (16:9, 9:16, 1:1, 4:5, 2:3, 21:9 o la de la foto, con las redes en las
+que encaja), la **duración** y los **formatos de salida** (MP4 H.264/HEVC, ProRes, WebM, GIF) y pulsa
+**Generar vídeo**. Todas las opciones avanzadas son deslizadores o listas con su valor recomendado
+y una explicación.
 Cada vídeo guarda junto a él un `video.json` con modelo, commit de los pesos, semilla, pasos,
 resolución, tiempos, memoria pico, presión de memoria, swap y huellas SHA-256 de entrada/salida.
 
@@ -72,12 +87,15 @@ resolución, tiempos, memoria pico, presión de memoria, swap y huellas SHA-256 
 
 ```
 ascv2 animate --image foto.png --prompt "texto" [--engine wan5b|fastwan|ltx|wan14b] [--preset draft|final]
-              [--seed 42] [--width W --height H --frames N --steps S --guide G] [--end-image fin.png] [--enhance]
+              [--seed 42] [--aspect 9:16] [--duration 5] [--resolution draft|final] [--steps S --guide G]
+              [--export h264@1080 --export gif@480] [--enhance]
+ascv2 animate --flf --image inicio.png --end-image fin.png --prompt "texto" --duration 6 [--end-strength 0.7]
+ascv2 export projects/…/CARPETA h264@1080 hevc@1080   # exportar después (sin formatos: lista los disponibles)
 ascv2 regenerate projects/…/video.json        # repite con los mismos parámetros y compara píxel a píxel
 ascv2 lastframe projects/…/video.mp4 out.png  # último fotograma para encadenar planos
 ascv2 doctor                                  # semáforo del equipo
 ascv2 models list|download|verify|remove|prepare
-ascv2 package recomendado [--with-llm]        # descarga un paquete completo
+ascv2 package recomendado [--with-llm]        # descarga un paquete (con --with-llm: Qwen3-VL para mejorar el texto)
 ascv2 smoke wan5b                             # prueba automática de un motor
 ascv2 bench init|plan|run|resume|metrics|report [--apply]   # protocolo de evaluación (Etapa 5)
 ascv2 token set|delete|status                 # token de Hugging Face en el Llavero

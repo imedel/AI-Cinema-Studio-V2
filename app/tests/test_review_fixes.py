@@ -114,10 +114,16 @@ def test_speed_test_not_triggered_by_get(monkeypatch):
     assert seen["speed"] is False
 
 
-def test_hidden_end_frame_is_rejected_server_side(tmp_path, image):
-    from ascv2 import runner
+def test_hidden_end_frame_is_rejected_server_side(tmp_path, image, monkeypatch):
+    import copy
+
+    from ascv2 import manifest, runner
     from ascv2.runner import GenParams
 
+    # Un motor sin la capacidad «end_frame» (desde 2.0 el demo la tiene, para probar la Fase 2)
+    m = copy.deepcopy(manifest.load_manifest())
+    m["engines"]["demo"]["capabilities"] = ["i2v"]
+    monkeypatch.setattr(manifest, "load_manifest", lambda: m)
     end = make_image(tmp_path / "fin.png")
     try:
         runner.generate(GenParams(image=str(image), prompt="x", engine="demo", preset="draft", end_image=str(end)))

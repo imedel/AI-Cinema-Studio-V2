@@ -55,3 +55,34 @@
     relocalizable usado en el disco externo).
 19. Hugging Face Hub API — https://huggingface.co/docs/hub/api (resolución de revisión a commit,
     árbol con `lfs.oid` = SHA-256 por archivo).
+
+## Versión 2.0: duración, mejora del texto, exportación y fotograma a fotograma
+
+20. Wan-Video/Wan2.2 — `wan/configs/wan_ti2v_5B.py` (`frame_num=121`, `sample_fps=24`,
+    `sample_steps=50`, `sample_guide_scale=5.0`) y `wan/configs` de I2V-A14B (`frame_num=81`,
+    `sample_fps=16`, `sample_guide_scale=(3.5, 3.5)`): límites de duración y rangos de pasos/guía.
+    `wan/utils/system_prompt.py` (`I2V_A14B_EN_SYS_PROMPT`, `I2V_A14B_EMPTY_EN_SYS_PROMPT`): instrucciones
+    oficiales de reescritura de prompts I2V, copiadas en `app/prompts/` (Apache-2.0).
+21. ltx-2-mlx `docs/PIPELINES.md` (commit `fb838fb`): `--image inicio.png 0 1.0 --image fin.png last 1.0`
+    para fotograma inicial y final, vinculación `guide` para `last`, fuerza 0,7 como valor de Lightricks
+    para inicio/final, PSNR medido del primer/último fotograma frente a la imagen (35,7–36,0 / 31,5–32,8 dB),
+    `--auto-duration` 1–20 s. README: 193 fotogramas (8 s) requieren 64 GB sin `--low-ram`.
+    Instrucciones de mejora `gemma_i2v_system_prompt.txt` y `gemma4_i2v_system_prompt.txt` (MIT).
+22. Qwen Team. *Qwen3-VL* — https://github.com/QwenLM/Qwen3-VL · versión MLX 4 bit
+    https://huggingface.co/mlx-community/Qwen3-VL-4B-Instruct-4bit (Apache-2.0), ejecutada con
+    *mlx-vlm* (Canuma, P.) https://github.com/Blaizzy/mlx-vlm (API 0.8.x: `load`, `apply_chat_template`,
+    `generate`).
+23. HaCohen, Y. et al., arXiv:2501.00103 (VAE de LTX con compresión 32×32×8) y Wan Team, arXiv:2503.20314
+    e informe de Wan2.2 (VAE 16×16×4 + parche 2×2 en TI2V-5B): base de la estimación de tokens latentes
+    del aviso de memoria (`controls.memory_risk`).
+24. Sullivan, G. J., Ohm, J.-R., Han, W.-J. y Wiegand, T. *Overview of the High Efficiency Video Coding
+    (HEVC) Standard.* IEEE TCSVT 22(12), 2012 (≈ 50 % menos de bitrate que H.264 a igual calidad
+    subjetiva).
+25. FFmpeg — *H.264 Video Encoding Guide* (https://trac.ffmpeg.org/wiki/Encode/H.264): CRF 17–18
+    «visualmente sin pérdidas», `-movflags +faststart`; documentación de `palettegen`/`paletteuse`,
+    `prores_ks` y VideoToolbox.
+26. YouTube Help — *Recommended upload encoding settings* (https://support.google.com/youtube/answer/1722171):
+    MP4, H.264, `moov` al principio, 8 Mb/s en 1080p SDR a 24–30 fps. Los tamaños por red social de
+    `app/formats.json` (9:16 = 1080×1920, 4:5 = 1080×1350, 1:1 = 1080×1080, 16:9 = 1920×1080, 2:3 en
+    Pinterest) son los valores de uso común publicados en los centros de ayuda de cada red; las redes
+    los cambian con frecuencia, conviene comprobarlos antes de una campaña.

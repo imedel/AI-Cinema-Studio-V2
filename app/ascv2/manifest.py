@@ -88,7 +88,8 @@ def package_models(pkg: str, with_prompt_llm: bool = False) -> list[str]:
     except KeyError as e:
         raise ManifestError(f"Paquete desconocido: {pkg}") from e
     if with_prompt_llm:
-        ids.append("prompt-llm")
+        # 2.0: el modelo de visión mira la foto y sigue las instrucciones del motor elegido
+        ids.append("prompt-vlm")
     return expand_requirements(ids)
 
 

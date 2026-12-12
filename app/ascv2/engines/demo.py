@@ -31,4 +31,4 @@ class DemoEngine(Engine):
             "--seed", str(req.seed),
             "--steps", str(req.steps or 4),
             "--output", str(req.output),
-        ]
+        ] + (["--end-image", str(req.end_image)] if req.end_image else [])

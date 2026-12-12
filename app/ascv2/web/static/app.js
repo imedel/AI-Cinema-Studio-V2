@@ -3,7 +3,11 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const view = $("#view");
-const S = { status: null, studio: { preset: "draft", engine: "", upload: null, uploadUrl: null, endUpload: null, endUrl: null, task: null, result: null } };
+const S = {
+  status: null,
+  studio: { preset: "draft", engine: "", upload: null, uploadUrl: null, task: null, result: null },
+  flf: { flf: true, preset: "draft", upload: null, uploadUrl: null, endUpload: null, endUrl: null, endStrength: 1.0, task: null, result: null },
+};
 
 // ---------- utilidades ----------
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -75,7 +79,7 @@ $("#task-indicator").addEventListener("click", () => (location.hash = "#/modelos
 setInterval(refreshIndicator, 5000);
 
 // ---------- enrutado ----------
-const routes = { asistente: renderWizard, estudio: renderStudio, proyectos: renderProjects, modelos: renderModels, evaluacion: renderBench, ayuda: renderHelp };
+const routes = { asistente: renderWizard, estudio: renderStudio, fotogramas: renderFlf, proyectos: renderProjects, modelos: renderModels, evaluacion: renderBench, ayuda: renderHelp };
 async function router() {
   stopAllPolls();
   const st = await refreshStatus().catch(() => null);
@@ -127,10 +131,10 @@ function wStep1() {
     "Vamos a comprobar que tu Mac y tu disco están listos. Solo tienes que pulsar los botones grandes.",
     `<div id="checks"><button class="big primary" id="runchecks">Comprobar mi equipo</button>
      <p class="small muted" style="margin-top:12px">Tarda unos segundos: mira el chip, la memoria, el disco y su velocidad.</p></div>
-     <details style="margin-top:18px"><summary>¿macOS no te dejó abrir ASCV2 la primera vez?</summary>
-       <p>Es normal: la app aún no está firmada por Apple. Haz <b>clic derecho → Abrir</b> sobre «Abrir ASCV2». Si no aparece la opción,
-       ve a <b>Ajustes del Sistema → Privacidad y seguridad</b> y pulsa <b>«Abrir igualmente»</b>. Si macOS pregunta por acceso a
-       <b>«Volúmenes extraíbles»</b>, pulsa <b>Permitir</b>: ASCV2 vive en tu disco externo.</p></details>`,
+     <details style="margin-top:18px"><summary>¿Cómo se abre ASCV2 la próxima vez?</summary>
+       <p>Doble clic en <b>«Abrir ASCV2»</b> (en la carpeta ASCV2 de tu disco). Se abre una ventana de <b>Terminal</b> que arranca ASCV2 y,
+       a los pocos segundos, el navegador. <b>Deja esa ventana abierta</b> mientras trabajas (puedes minimizarla con ⌘M).
+       Si macOS pregunta por acceso a <b>«Volúmenes extraíbles»</b>, pulsa <b>Permitir</b>: ASCV2 vive en tu disco externo.</p></details>`,
     { back: false, next: () => setStep(2), nextLabel: "Siguiente →", nextDisabled: true });
   $("#runchecks").addEventListener("click", (ev) => guard(async () => {
     ev.target.textContent = "Comprobando…";
@@ -166,7 +170,7 @@ async function wStep2() {
   wizardFrame("Elige un paquete de modelos", "Puedes cambiarlo más tarde desde el Gestor de modelos.",
     `<div class="grid three">${Object.entries(pk).map(([id, p]) => card(id, p)).join("")}</div>
      <label class="check" style="margin-top:16px"><input type="checkbox" id="withllm" ${W.withLlm ? "checked" : ""}>
-       <span>Incluir la <b>mejora automática del texto</b> (LLM local pequeño, +2,3 GB). Convierte «ella sonríe» en una descripción completa en inglés.</span></label>
+       <span>Incluir la <b>mejora automática del texto</b> (modelo de visión local Qwen3-VL, +3,1 GB). Mira tu foto y convierte «ella sonríe» en la descripción que mejor entiende cada motor (Wan o LTX).</span></label>
      <div class="row" style="margin-top:14px"><button id="net">Medir conexión</button><span id="netres" class="small muted"></span></div>
      <div id="space" style="margin-top:14px"></div>`,
     { next: async () => { await api("/api/wizard", { method: "POST", json: { package: W.package, with_llm: W.withLlm } }); setStep(3); } });
@@ -293,13 +297,14 @@ async function wStep7() {
   wizardFrame("¡Todo listo!", "Ya puedes animar tus imágenes. El asistente seguirá disponible como «Gestor de modelos».",
     `<div class="stack"><p>Motores funcionando: ${ok.map(([, e]) => `<span class="pill ok">${esc(e.label)}</span>`).join(" ") || "—"}</p>
      <div class="note">Cómo funciona: <b>1)</b> sube una foto, <b>2)</b> escribe qué debe pasar (p. ej. «la cámara se acerca lentamente mientras ella sonríe»),
-     <b>3)</b> pulsa <b>Generar</b>. Usa <b>Borrador</b> para probar ideas rápido y <b>Final</b> para la versión buena.</div>
+     <b>3)</b> pulsa <b>Generar</b>. Usa <b>Borrador</b> para probar ideas rápido y <b>Final</b> para la versión buena.
+     En <b>Fotograma a fotograma</b> puedes crear un vídeo que vaya de una imagen inicial a una final.</div>
      <div class="note warn">Antes de desconectar el disco: cierra ASCV2 (Ayuda → Cerrar ASCV2) y <b>expulsa</b> el disco desde el Finder.</div></div>`,
     { next: async () => { await api("/api/wizard", { method: "POST", json: { completed: true } }); S.studio.openSmoke = ok.length ? ok[0][1].smoke_test.job : null; location.hash = "#/estudio"; router(); }, nextLabel: "Ir al estudio →" });
 }
 
 // =====================================================================
-// ESTUDIO (imagen + texto → vídeo)
+// ESTUDIO (imagen + texto → vídeo) y FOTOGRAMA A FOTOGRAMA (Fase 2)
 // =====================================================================
 const PROMPT_CHIPS = [
   ["Acercarse", "la cámara se acerca lentamente"], ["Alejarse", "la cámara se aleja despacio"],
@@ -307,16 +312,216 @@ const PROMPT_CHIPS = [
   ["Sonrisa", "sonríe y parpadea con naturalidad"], ["Viento", "el viento mueve el pelo y la ropa"],
   ["Agua", "el agua se mueve con olas suaves"], ["Fija", "cámara fija, movimiento sutil del sujeto"],
 ];
+const FLF_CHIPS = [
+  ["Giro", "la persona gira poco a poco hasta quedar como en la segunda foto"],
+  ["Acercarse", "la cámara se acerca suavemente hasta el encuadre final"],
+  ["Paso del tiempo", "la luz cambia lentamente del día al atardecer"],
+  ["Transformación", "el objeto se transforma de forma continua y natural"],
+  ["Caminar", "camina desde su posición inicial hasta la posición final"],
+];
+const NEG_SUGGEST = "borroso, deformado, manos deformes, parpadeo, saltos, baja calidad, texto, marca de agua";
+const FMT = { data: null };
+async function formatsCatalog() { if (!FMT.data) FMT.data = await api("/api/formats"); return FMT.data; }
+const fmtNum = (v, d = 1) => Number(v).toLocaleString("es-ES", { minimumFractionDigits: d, maximumFractionDigits: d });
+const resLabel = { smoke: "Baja", draft: "Media", final: "Alta" };
+const LTX_MODES = [
+  ["", "Destilado (rápido, recomendado)", "8 + 3 pasos fijos. El único modo de LTX-2.3 int4 y el más rápido en 24 GB."],
+  ["two-stage", "Dos etapas", "Genera a media resolución y la sube. Algo más de detalle; tarda bastante más."],
+  ["one-stage", "Una etapa", "Una sola pasada a la resolución final; permite elegir los pasos."],
+  ["two-stages-hq", "Dos etapas HQ", "La máxima calidad de LTX. Muy lento y con más memoria."],
+];
+
+function engineKey(ss) { return ss.flf ? "ltx" : (ss.engine || S.status.config.defaults[ss.preset]); }
+
+// Bloque «Formato y duración» + opciones avanzadas, común al Estudio y a Fotograma a fotograma.
+function settingsHtml(ss, cat) {
+  const st = S.status; const ek = engineKey(ss); const e = st.engines[ek];
+  if (!e) return `<div class="note warn">Motor no disponible.</div>`;
+  const ctr = e.controls; const lim = ss.flf ? ctr.frames_flf : ctr.frames;
+  const preset = e.presets[ss.preset] || e.presets.draft;
+  const frames = framesFor(ss, e, lim);
+  const nvals = (lim.max_frames - lim.min_frames) / lim.step;
+  const idx = Math.round((frames - lim.min_frames) / lim.step);
+  const aspects = Object.entries(cat.aspects);
+  const asp = cat.aspects[ss.aspect || "auto"] || cat.aspects.auto;
+  const stepsC = ctr.steps && (!ctr.steps.modes || ctr.steps.modes.includes(ss.mode || preset.mode || "")) ? ctr.steps : null;
+  const recSteps = preset.steps; const recGuide = typeof preset.guide_scale === "string" ? parseFloat(preset.guide_scale) : preset.guide_scale;
+  const guideC = ctr.guide_scale;
+  const exportsSel = new Set(ss.exports || st.config.default_exports || []);
+  const resOpts = ["smoke", "draft", "final"].filter((k) => e.presets[k]).map((k) => {
+    const p = e.presets[k]; const rec = k === ss.preset;
+    return `<option value="${k}" ${(ss.resolution || ss.preset) === k ? "selected" : ""}>${resLabel[k]} · área de ${p.width}×${p.height}${rec ? " (recomendado para este modo)" : ""}</option>`;
+  }).join("");
+  return `
+    <h2>4 · Formato y duración</h2>
+    <div><label>Proporción del vídeo</label>
+      <div class="aspects" role="radiogroup">${aspects.map(([k, a]) => `<button type="button" class="aspect ${ (ss.aspect || "auto") === k ? "on" : ""}" data-aspect="${esc(k)}" title="${esc(a.help)}">
+        <span class="ar" style="${a.ratio ? `aspect-ratio:${a.ratio[0]}/${a.ratio[1]}` : ""}"></span><b>${esc(a.label)}</b></button>`).join("")}</div>
+      <p class="small muted" style="margin:6px 0 0">${esc(asp.help)}${asp.networks.length ? `<br><b>Encaja en:</b> ${asp.networks.map(esc).join(" · ")}` : ""}</p></div>
+    <div><label for="dur">Duración: <b id="durval">${fmtNum(frames / lim.fps)} s</b> <span class="faint">(${frames} fotogramas a ${lim.fps} fps)</span></label>
+      <input type="range" id="dur" min="0" max="${nvals}" step="1" value="${idx}">
+      <div class="row between small faint"><span>${fmtNum(lim.min_seconds)} s</span><span>máximo del modelo: ${fmtNum(lim.max_seconds)} s</span></div>
+      <p class="small muted" style="margin:4px 0 0">${ss.flf ? "Mínimo 5 s para que la transición entre los dos fotogramas sea natural." : "Desde 3 s."} ${esc(ctr.limits_source || "")}</p>
+      <div id="risk"></div></div>
+    <div><label>Formatos de salida <span class="faint">(el MP4 original siempre se guarda)</span></label>
+      <div class="exports">${cat.exports.map((x) => `<label class="check exp ${x.available ? "" : "off"}"><input type="checkbox" data-export="${esc(x.id)}" ${exportsSel.has(x.id) ? "checked" : ""} ${x.available ? "" : "disabled"}>
+        <span><b>${esc(x.label)}</b>${x.recommended ? ' <span class="pill accent">redes sociales</span>' : ""}<br><span class="small muted">${esc(x.networks.join(" · "))}</span>
+        ${x.available ? "" : '<br><span class="small faint">No disponible con el ffmpeg de este Mac</span>'}</span></label>`).join("")}</div></div>
+    <p class="small" id="summary"></p>
+    <details id="adv" ${ss.advOpen ? "open" : ""}><summary>Opciones avanzadas <span class="faint small">— todas tienen un valor recomendado; si no las tocas, se usa ese</span></summary>
+      <div class="adv stack">
+        <div class="opt"><label>Semilla (el «azar» de la generación)</label>
+          <div class="row"><label class="check" style="margin:0"><input type="radio" name="seedmode" value="random" ${ss.seedMode !== "fixed" ? "checked" : ""}> Aleatoria</label>
+            <label class="check" style="margin:0"><input type="radio" name="seedmode" value="fixed" ${ss.seedMode === "fixed" ? "checked" : ""}> Fija:</label>
+            <input type="number" id="seed" min="0" max="2147483647" style="max-width:160px" value="${esc(ss.seed ?? st.config.fixed_seed ?? 42)}" ${ss.seedMode === "fixed" ? "" : "disabled"}></div>
+          <p class="help">Con la misma foto, el mismo texto, los mismos ajustes y la <b>misma semilla</b> sale el mismo vídeo. Aleatoria = cada vídeo distinto. Fíjala cuando un movimiento te guste y quieras repetirlo en calidad Final.</p></div>
+        <div class="opt"><label for="res">Resolución</label><select id="res">${resOpts}</select>
+          <p class="help">El área en píxeles; el ancho y el alto se calculan para la proporción elegida (y el múltiplo de ${e.res_multiple} que exige el modelo). Más resolución = más detalle, más tiempo y más memoria.</p></div>
+        ${stepsC ? `<div class="opt"><label for="steps">Pasos de difusión: <b id="stepsval">${ss.steps ?? recSteps}</b> <span class="faint">(recomendado ${recSteps})</span></label>
+          <input type="range" id="steps" min="${stepsC.min}" max="${stepsC.max}" step="${stepsC.step}" value="${ss.steps ?? recSteps}">
+          <div class="row between small faint"><span>${stepsC.min} · rápido, menos detalle</span><span>${stepsC.max} · lento, más detalle</span></div>
+          <p class="help">Cuántas veces el modelo refina el vídeo partiendo de ruido. Por encima del recomendado la mejora es pequeña y el tiempo crece en proporción; por debajo aparecen manchas y falta de detalle.</p></div>`
+        : `<div class="opt"><label>Pasos de difusión</label><p class="help">${ek === "fastwan" ? "FastWan está destilado para dar el vídeo en <b>3 pasos</b> fijos." : ek === "ltx" ? "El modo destilado de LTX usa <b>8 + 3 pasos</b> fijos. Elige «Una etapa» en Modo LTX para poder cambiarlos." : "Este motor fija los pasos."}</p></div>`}
+        ${guideC ? `<div class="opt"><label for="guide">Guía del texto (CFG): <b id="guideval">${fmtNum(ss.guide ?? recGuide)}</b> <span class="faint">(recomendado ${fmtNum(recGuide)})</span></label>
+          <input type="range" id="guide" min="${guideC.min}" max="${guideC.max}" step="${guideC.step}" value="${ss.guide ?? recGuide}">
+          <div class="row between small faint"><span>${guideC.min} · más libre y natural</span><span>${guideC.max} · más literal</span></div>
+          <p class="help">Cuánto obedece el modelo a tu texto frente a lo que «cree» natural. Valores altos siguen el texto al pie de la letra pero pueden saturar colores o crear artefactos; bajos dan movimiento más suave pero pueden ignorar parte del texto.</p></div>`
+        : `<div class="opt"><label>Guía del texto (CFG)</label><p class="help">${ek === "fastwan" ? "FastWan funciona sin guía (destilado)." : ek === "ltx" ? "LTX gestiona la guía internamente en cada modo." : "Este motor no tiene guía ajustable."}</p></div>`}
+        <div class="opt"><label for="fit">Si la foto no tiene la proporción elegida</label>
+          <select id="fit"><option value="auto" ${ss.fit === "auto" || !ss.fit ? "selected" : ""}>Automático (recomendado)</option><option value="crop" ${ss.fit === "crop" ? "selected" : ""}>Recortar los bordes</option><option value="pad" ${ss.fit === "pad" ? "selected" : ""}>Rellenar con la propia foto desenfocada</option></select>
+          <p class="help">Automático recorta si la diferencia es pequeña (≤ 20 %) y rellena si es grande, para no cortar cabezas ni sujetos.</p></div>
+        ${ek === "ltx" ? `<div class="opt"><label for="ltxmode">Modo LTX</label><select id="ltxmode">${LTX_MODES.map(([v, l]) => `<option value="${v}" ${(ss.mode || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+          <p class="help" id="ltxhelp">${esc((LTX_MODES.find((m) => m[0] === (ss.mode || "")) || LTX_MODES[0])[2])}</p>
+          <label class="check" style="margin-top:6px"><input type="checkbox" id="lowram" ${ss.lowRam !== false ? "checked" : ""}> <span>Ahorro de memoria (recomendado en 24 GB): lee el modelo del disco por partes. Más lento, pero evita quedarse sin memoria.</span></label></div>` : ""}
+        <div class="opt"><label for="neg">Texto negativo (lo que NO quieres ver)</label>
+          <textarea id="neg" rows="2" placeholder="Vacío = el del modelo">${esc(ss.neg || "")}</textarea>
+          <div class="row"><button type="button" class="small ghost" id="negsug">Usar sugerencia</button></div>
+          <p class="help">${ek === "ltx" ? "En LTX solo se usa en los modos que no son «Destilado»." : "Si lo dejas vacío, Wan usa su texto negativo oficial (colores saturados, borroso, manos deformes, fondo estático…). Si escribes uno, lo sustituye."}</p></div>
+        <button type="button" class="ghost" id="resetadv">↺ Restablecer valores recomendados</button>
+      </div></details>`;
+}
+
+function framesFor(ss, e, lim) {
+  const preset = e.presets[ss.preset] || e.presets.draft;
+  const want = ss.sec != null ? Math.ceil(ss.sec * lim.fps - 1e-6) : preset.frames;
+  let f = lim.min_frames + Math.ceil(Math.max(want - lim.min_frames, 0) / lim.step) * lim.step;
+  return Math.min(Math.max(f, lim.min_frames), lim.max_frames);
+}
+
+function wireSettings(ss, rerender) {
+  const st = S.status; const ek = engineKey(ss); const e = st.engines[ek]; if (!e) return;
+  const lim = ss.flf ? e.controls.frames_flf : e.controls.frames;
+  $$("[data-aspect]").forEach((b) => (b.onclick = () => { ss.aspect = b.dataset.aspect; rerender(); }));
+  $("#dur").oninput = () => { const f = lim.min_frames + (+$("#dur").value) * lim.step; ss.sec = f / lim.fps; $("#durval").textContent = `${fmtNum(f / lim.fps)} s`; $("#durval").nextElementSibling.textContent = `(${f} fotogramas a ${lim.fps} fps)`; estimate(ss); };
+  $$("[data-export]").forEach((c) => (c.onchange = () => { ss.exports = $$("[data-export]").filter((x) => x.checked).map((x) => x.dataset.export); }));
+  $("#adv").ontoggle = () => (ss.advOpen = $("#adv").open);
+  $$("[name=seedmode]").forEach((r) => (r.onchange = () => { ss.seedMode = r.value; $("#seed").disabled = r.value !== "fixed"; }));
+  $("#seed").oninput = () => (ss.seed = $("#seed").value);
+  $("#res").onchange = () => { ss.resolution = $("#res").value === ss.preset ? null : $("#res").value; estimate(ss); };
+  $("#steps")?.addEventListener("input", () => { ss.steps = +$("#steps").value; $("#stepsval").textContent = ss.steps; });
+  $("#guide")?.addEventListener("input", () => { ss.guide = +$("#guide").value; $("#guideval").textContent = fmtNum(ss.guide); });
+  $("#fit").onchange = () => { ss.fit = $("#fit").value; };
+  $("#ltxmode")?.addEventListener("change", () => { ss.mode = $("#ltxmode").value; ss.steps = null; rerender(); });
+  $("#lowram")?.addEventListener("change", () => { ss.lowRam = $("#lowram").checked; });
+  $("#neg").oninput = () => (ss.neg = $("#neg").value);
+  $("#negsug").onclick = () => { $("#neg").value = NEG_SUGGEST; ss.neg = NEG_SUGGEST; };
+  $("#resetadv").onclick = () => { Object.assign(ss, { seedMode: "random", resolution: null, steps: null, guide: null, fit: "auto", mode: "", lowRam: true, neg: "" }); rerender(); toast("Valores recomendados restablecidos", "ok"); };
+  estimate(ss);
+}
+
+function settingsBody(ss) {
+  const ek = engineKey(ss); const e = S.status.engines[ek] || {}; const ctr = e.controls || {};
+  const lim = ss.flf ? ctr.frames_flf : ctr.frames;
+  const body = {
+    upload: ss.upload, prompt: ss.prompt || "", preset: ss.preset, engine: ss.flf ? "ltx" : ss.engine,
+    aspect: ss.aspect || "auto", resolution: ss.resolution || null, fit_mode: ss.fit || "auto",
+    frames: lim && e.presets ? framesFor(ss, e, lim) : null, exports: ss.exports || [],
+    seed: ss.seedMode === "fixed" ? ss.seed ?? S.status.config.fixed_seed : null,
+    steps: ss.steps ?? null, guide_scale: ss.guide ?? null, negative_prompt: ss.neg || null,
+    mode: ek === "ltx" ? ss.mode || null : null, low_ram: ek === "ltx" ? ss.lowRam !== false : null,
+    enhance: !!ss.enhance,
+  };
+  if (ss.flf) Object.assign(body, { workflow: "flf", end_upload: ss.endUpload, end_strength: ss.endStrength || 1.0 });
+  return body;
+}
+
+let _estT = null;
+function estimate(ss) {
+  clearTimeout(_estT);
+  _estT = setTimeout(async () => {
+    const sum = $("#summary"), risk = $("#risk"); if (!sum) return;
+    if (!ss.upload) { sum.innerHTML = '<span class="muted">Sube una imagen para ver el tamaño exacto del vídeo.</span>'; risk.innerHTML = ""; return; }
+    try {
+      const r = await api("/api/estimate", { method: "POST", json: settingsBody(ss) });
+      sum.innerHTML = `<b>Se generará:</b> ${r.width}×${r.height} px · ${r.frames} fotogramas · ${fmtNum(r.duration_s)} s a ${r.fps} fps`;
+      const m = r.memory_risk;
+      risk.innerHTML = m.level === "ok" ? "" : `<div class="note ${m.level === "high" ? "err" : "warn"} small">${m.level === "high" ? "⚠ " : ""}${esc(m.message)} <span class="faint">(carga estimada ×${fmtNum(m.ratio)} respecto a lo probado)</span></div>`;
+    } catch (e) { sum.innerHTML = `<span class="muted">${esc(e.message)}</span>`; }
+  }, 250);
+}
+
+// Bloque del texto + mejora (Estudio y Fotograma a fotograma)
+function promptHtml(ss, chips, n) {
+  const en = S.status.enhance || {};
+  const backendTxt = { vlm: "mira tu foto · Qwen3-VL", llm: "LLM de texto · Qwen3", plantilla: "plantilla sin IA" }[en.best] || "plantilla";
+  return `<h2>${n} · ${ss.flf ? "¿Qué debe pasar entre los dos fotogramas?" : "¿Qué debe pasar?"}</h2>
+    <textarea id="prompt" placeholder="${ss.flf ? "Ej.: ella se gira despacio hacia la cámara y sonríe" : "Ej.: la cámara se acerca lentamente mientras ella sonríe"}">${esc(ss.prompt || "")}</textarea>
+    <div class="chips">${chips.map(([l, t]) => `<span class="chip" data-chip="${esc(t)}">+ ${esc(l)}</span>`).join("")}</div>
+    <div class="row"><label class="check" style="margin:0"><input type="checkbox" id="enh" ${ss.enhance ?? S.status.config.prompt_enhance ? "checked" : ""}>
+      <span>Mejorar el texto al generar <span class="pill ${en.best === "plantilla" ? "" : "ok"}">${esc(backendTxt)}</span></span></label>
+      <span class="spacer"></span><button class="small" id="preview-enh">✨ Mejorar ahora y revisar</button></div>
+    <p class="small muted" id="enhstyle"></p>
+    ${en.vlm_installed ? "" : `<div class="note small">Para que la mejora <b>mire tu foto</b> (como los mejoradores oficiales de Wan y LTX), instala el modelo de visión Qwen3-VL-4B (3,1 GB, una vez). <button class="small" id="dl-vlm">Descargar ahora</button></div>`}
+    <div id="enhout"></div>`;
+}
+
+function wirePrompt(ss) {
+  const en = S.status.enhance || {};
+  const updStyle = () => {
+    const ek = engineKey(ss);
+    const style = ss.flf ? "flf" : ek === "ltx" ? ((S.status.engines.ltx?.model || "").startsWith("ltx25") ? "ltx25" : "ltx23") : ($("#prompt").value.trim() ? "wan" : "wan_vacio");
+    $("#enhstyle").textContent = `Se adapta al motor: ${(en.styles || {})[style] || style}.`;
+  };
+  $("#prompt").oninput = () => { ss.prompt = $("#prompt").value; updStyle(); };
+  $("#enh").onchange = () => (ss.enhance = $("#enh").checked);
+  $$("[data-chip]").forEach((c) => (c.onclick = () => { const t = $("#prompt"); t.value = (t.value.trim() ? t.value.trim().replace(/[.,;]$/, "") + ", " : "") + c.dataset.chip; ss.prompt = t.value; t.focus(); updStyle(); }));
+  $("#dl-vlm")?.addEventListener("click", (ev) => guard(async () => { await api("/api/models/download", { method: "POST", json: { ids: ["prompt-vlm"] } }); toast("Descarga del modelo de visión iniciada (Gestor de modelos)", "ok"); ev.target.disabled = true; }, ev.target));
+  $("#preview-enh").onclick = (ev) => guard(async () => {
+    if (!ss.upload) throw new Error(ss.flf ? "Primero elige los dos fotogramas" : "Primero elige una imagen");
+    $("#enhout").innerHTML = '<div class="note small">Mejorando… (la primera vez el modelo tarda en cargar)</div>';
+    const r = await api("/api/enhance", { method: "POST", json: { prompt: $("#prompt").value, engine: engineKey(ss), preset: ss.preset, workflow: ss.flf ? "flf" : "i2v", upload: ss.upload, end_upload: ss.flf ? ss.endUpload : null } });
+    const how = { vlm: "mirando la foto", llm: "LLM de texto (sin ver la foto)", plantilla: "plantilla" }[r.info.backend] || r.info.backend;
+    $("#enhout").innerHTML = `<div class="note small"><b>Texto mejorado</b> <span class="faint">(${esc(how)} · ${esc(r.info.style_label || "")})</span><br><span id="enhtext">${esc(r.prompt)}</span>
+      <div class="row" style="margin-top:8px"><button class="small primary" id="useenh">Usar este texto</button><span class="faint">Lo pondrá en la casilla para que puedas retocarlo; se enviará tal cual.</span></div></div>`;
+    $("#useenh").onclick = () => { $("#prompt").value = r.prompt; ss.prompt = r.prompt; $("#enh").checked = false; ss.enhance = false; $("#enhout").innerHTML = ""; toast("Texto mejorado listo para generar", "ok"); };
+  }, ev.target);
+  updStyle();
+}
+
+function wireDrop(dropEl, fileEl, onFile) {
+  dropEl.onclick = () => fileEl.click();
+  dropEl.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") fileEl.click(); };
+  fileEl.onchange = () => onFile(fileEl.files[0]);
+  dropEl.ondragover = (e) => { e.preventDefault(); dropEl.classList.add("over"); };
+  dropEl.ondragleave = () => dropEl.classList.remove("over");
+  dropEl.ondrop = (e) => { e.preventDefault(); dropEl.classList.remove("over"); onFile(e.dataTransfer.files[0]); };
+}
+async function uploadImage(file) {
+  if (!file) return null;
+  const fd = new FormData(); fd.append("file", file);
+  return api("/api/upload", { method: "POST", form: fd });
+}
 
 async function renderStudio() {
-  const st = S.status;
-  const ss = S.studio;
+  const st = S.status; const ss = S.studio;
   const engs = Object.entries(st.engines).filter(([, e]) => e.available && e.enabled !== false);
   const def = st.config.defaults;
   if (!engs.length) {
     view.innerHTML = `<div class="card empty"><div class="big-ico">🎞️</div><h2>No hay motores instalados</h2>
       <p>Instala un paquete de modelos desde el <a href="#/modelos">Gestor de modelos</a>.</p></div>`; return;
   }
+  if (ss.aspect == null) ss.aspect = st.config.default_aspect || "auto";
+  const cat = await formatsCatalog();
   const engOpts = `<option value="">Automático (${esc(st.engines[def[ss.preset]]?.label || def[ss.preset])})</option>` +
     engs.map(([k, e]) => `<option value="${k}" ${ss.engine === k ? "selected" : ""}>${esc(e.label)}${e.model ? " · " + esc(e.model) : ""}</option>`).join("");
   view.innerHTML = `<div class="grid two">
@@ -324,95 +529,89 @@ async function renderStudio() {
       <h2>1 · Imagen</h2>
       <div class="drop" id="drop" tabindex="0" role="button" aria-label="Elegir imagen">${ss.uploadUrl ? `<img src="${esc(ss.uploadUrl)}" alt="Imagen de entrada">` : '<div><div class="big-ico">🖼️</div><b>Arrastra una foto aquí</b><div class="small muted">o haz clic para elegirla (JPG, PNG, HEIC…)</div></div>'}</div>
       <input type="file" id="file" accept="image/*" hidden>
-      <h2>2 · ¿Qué debe pasar?</h2>
-      <textarea id="prompt" placeholder="Ej.: la cámara se acerca lentamente mientras ella sonríe">${esc(ss.prompt || "")}</textarea>
-      <div class="chips">${PROMPT_CHIPS.map(([l, t]) => `<span class="chip" data-chip="${esc(t)}">+ ${esc(l)}</span>`).join("")}</div>
-      <div class="row"><label class="check" style="margin:0"><input type="checkbox" id="enh" ${ss.enhance ?? st.config.prompt_enhance ? "checked" : ""}>
-        <span>Mejorar el texto automáticamente ${st.llm_installed ? '<span class="pill ok">LLM local</span>' : '<span class="pill">plantilla</span>'}</span></label>
-        <span class="spacer"></span><button class="small ghost" id="preview-enh">Ver texto mejorado</button></div>
-      <div id="enhout"></div>
-      <h2>3 · Calidad</h2>
+      ${promptHtml(ss, PROMPT_CHIPS, 2)}
+      <h2>3 · Calidad y motor</h2>
       <div class="row"><div class="seg" role="radiogroup">
         <button data-preset="draft" class="${ss.preset === "draft" ? "on" : ""}">⚡ Borrador</button>
         <button data-preset="final" class="${ss.preset === "final" ? "on" : ""}">🎬 Final</button></div>
-        <span class="small muted" id="presetdesc">${esc(st.presets[ss.preset]?.description || "")}</span></div>
-      <div><label for="engine">Motor</label><select id="engine">${engOpts}</select></div>
-      <details id="adv"><summary>Opciones avanzadas</summary>
-        <div class="fields">
-          <div><label>Semilla</label><input type="number" id="seed" placeholder="aleatoria" min="0" value="${esc(ss.seed ?? "")}"></div>
-          <div><label>Ancho</label><input type="number" id="width" placeholder="auto"></div>
-          <div><label>Alto</label><input type="number" id="height" placeholder="auto"></div>
-          <div><label>Fotogramas</label><input type="number" id="frames" placeholder="auto"></div>
-          <div><label>Pasos</label><input type="number" id="steps" placeholder="auto"></div>
-          <div><label>Guía (CFG)</label><input type="text" id="guide" placeholder="auto"></div>
-          <div><label>Ajuste de imagen</label><select id="fit"><option value="auto">Automático</option><option value="crop">Recortar</option><option value="pad">Rellenar</option></select></div>
-          <div id="ltxmode-w"><label>Modo LTX</label><select id="ltxmode"><option value="">Destilado (rápido)</option><option value="two-stage">Dos etapas</option><option value="one-stage">Una etapa</option><option value="two-stages-hq">Dos etapas HQ</option></select></div>
-        </div>
-        <div style="margin-top:12px"><label>Texto negativo (lo que NO quieres)</label><input type="text" id="neg" placeholder="borroso, deformado, parpadeo…"></div>
-        <div id="endw" style="margin-top:12px"><label>Fotograma final (opcional, solo LTX)</label>
-          <div class="drop small" id="enddrop" tabindex="0" role="button">${ss.endUrl ? `<img src="${esc(ss.endUrl)}" alt="Fotograma final">` : '<span class="small muted">Arrastra o haz clic</span>'}</div>
-          <input type="file" id="endfile" accept="image/*" hidden>${ss.endUrl ? '<button class="small ghost" id="clearend" style="margin-top:6px">Quitar</button>' : ""}</div>
-        <p class="small muted" id="engineinfo" style="margin-top:10px"></p>
-      </details>
+        <span class="small muted">${esc(st.presets[ss.preset]?.description || "")}</span></div>
+      <div><label for="engine">Motor</label><select id="engine">${engOpts}</select><p class="small muted" id="engineinfo" style="margin:6px 0 0"></p></div>
+      ${settingsHtml(ss, cat)}
       <button class="big primary" id="go">🎬 Generar vídeo</button>
     </section>
     <section class="card stack" id="out"></section></div>`;
 
-  const pick = async (file, isEnd = false) => {
-    if (!file) return;
-    const fd = new FormData(); fd.append("file", file);
-    await guard(async () => {
-      const r = await api("/api/upload", { method: "POST", form: fd });
-      if (isEnd) { ss.endUpload = r.upload; ss.endUrl = r.url; } else { ss.upload = r.upload; ss.uploadUrl = r.url; }
-      saveForm(); renderStudio();
-    });
-  };
-  const wireDrop = (dropEl, fileEl, isEnd) => {
-    dropEl.onclick = () => fileEl.click();
-    dropEl.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") fileEl.click(); };
-    fileEl.onchange = () => pick(fileEl.files[0], isEnd);
-    dropEl.ondragover = (e) => { e.preventDefault(); dropEl.classList.add("over"); };
-    dropEl.ondragleave = () => dropEl.classList.remove("over");
-    dropEl.ondrop = (e) => { e.preventDefault(); dropEl.classList.remove("over"); pick(e.dataTransfer.files[0], isEnd); };
-  };
-  wireDrop($("#drop"), $("#file"), false);
-  wireDrop($("#enddrop"), $("#endfile"), true);
-  $("#clearend")?.addEventListener("click", () => { ss.endUpload = null; ss.endUrl = null; saveForm(); renderStudio(); });
-  const saveForm = () => { ss.prompt = $("#prompt").value; ss.enhance = $("#enh").checked; ss.engine = $("#engine").value; ss.seed = $("#seed").value; };
-  $$("[data-chip]").forEach((c) => (c.onclick = () => { const t = $("#prompt"); t.value = (t.value.trim() ? t.value.trim().replace(/[.,;]$/, "") + ", " : "") + c.dataset.chip; t.focus(); }));
-  $$("[data-preset]").forEach((b) => (b.onclick = () => { saveForm(); ss.preset = b.dataset.preset; renderStudio(); }));
-  const engInfo = () => {
-    const k = $("#engine").value || def[ss.preset]; const e = st.engines[k]; if (!e) return;
-    const p = e.presets[ss.preset] || {};
-    $("#engineinfo").textContent = `${e.label}: ${p.width}×${p.height} (se adapta a la orientación de tu foto), ${p.frames} fotogramas a ${e.fps} fps ≈ ${(p.frames / e.fps).toFixed(1)} s` +
-      (p.steps ? `, ${p.steps} pasos` : "") + `. Resolución múltiplo de ${e.res_multiple}; fotogramas ${e.frame_rule}.`;
-    const ltx = k === "ltx"; $("#ltxmode-w").hidden = !ltx; $("#endw").hidden = !(e.capabilities || []).includes("end_frame");
-  };
-  $("#engine").onchange = () => { saveForm(); engInfo(); };
-  engInfo();
-  $("#preview-enh").onclick = (ev) => guard(async () => {
-    const r = await api("/api/enhance", { method: "POST", json: { prompt: $("#prompt").value } });
-    $("#enhout").innerHTML = `<div class="note small"><b>Texto que recibirá el modelo</b> (${esc(r.info.backend)}):<br>${esc(r.prompt)}</div>`;
-  }, ev.target);
+  wireDrop($("#drop"), $("#file"), (f) => guard(async () => { const r = await uploadImage(f); if (r) { ss.upload = r.upload; ss.uploadUrl = r.url; renderStudio(); } }));
+  wirePrompt(ss);
+  $$("[data-preset]").forEach((b) => (b.onclick = () => { ss.preset = b.dataset.preset; ss.resolution = null; ss.steps = null; ss.guide = null; renderStudio(); }));
+  $("#engine").onchange = () => { ss.engine = $("#engine").value; ss.steps = null; ss.guide = null; ss.mode = ""; renderStudio(); };
+  const e = st.engines[engineKey(ss)];
+  if (e) $("#engineinfo").textContent = `${e.label}${e.model ? " · " + e.model : ""} · ${e.fps} fps · hasta ${fmtNum(e.controls.frames.max_seconds)} s` +
+    ((e.capabilities || []).includes("audio") ? " · con sonido" : "") + ".";
+  wireSettings(ss, renderStudio);
   $("#go").onclick = (ev) => guard(async () => {
-    saveForm();
+    ss.prompt = $("#prompt").value;
     if (!ss.upload) throw new Error("Primero elige una imagen");
-    if (!$("#prompt").value.trim()) throw new Error("Escribe qué debe pasar en el vídeo");
-    // Solo se envían las opciones que admite el motor elegido (el bloque oculto no debe colarse).
-    const ek = $("#engine").value || def[ss.preset], ecap = (st.engines[ek] || {}).capabilities || [];
-    const body = { upload: ss.upload, prompt: $("#prompt").value, preset: ss.preset, engine: $("#engine").value, enhance: $("#enh").checked,
-      seed: $("#seed").value, width: $("#width").value, height: $("#height").value, frames: $("#frames").value, steps: $("#steps").value,
-      guide_scale: $("#guide").value, fit_mode: $("#fit").value, negative_prompt: $("#neg").value,
-      mode: ek === "ltx" ? $("#ltxmode").value : null,
-      end_upload: ecap.includes("end_frame") ? ss.endUpload : null };
-    const t = await api("/api/generate", { method: "POST", json: body });
-    ss.task = t.id; drawOut();
+    if (!ss.prompt.trim()) throw new Error("Escribe qué debe pasar en el vídeo");
+    const t = await api("/api/generate", { method: "POST", json: settingsBody(ss) });
+    ss.task = t.id; ss.result = null; drawOut(ss);
   }, ev.target);
-  drawOut();
+  drawOut(ss);
 }
 
-async function drawOut() {
-  const ss = S.studio; const out = $("#out"); if (!out) return;
+// ---------- Fase 2: Fotograma a fotograma ----------
+async function renderFlf() {
+  const st = S.status; const ss = S.flf;
+  const e = st.engines.ltx; const ready = e && e.available && e.enabled !== false;
+  if (ss.aspect == null) ss.aspect = "auto";
+  const cat = await formatsCatalog();
+  const drop = (id, url, title, hint) => `<div><label>${title}</label><div class="drop" id="${id}" tabindex="0" role="button" aria-label="${esc(title)}">${url ? `<img src="${esc(url)}" alt="${esc(title)}">` : `<div><div class="big-ico">🖼️</div><b>${hint}</b><div class="small muted">arrastra o haz clic</div></div>`}</div><input type="file" id="${id}-f" accept="image/*" hidden></div>`;
+  view.innerHTML = `<div class="grid two">
+    <section class="card stack">
+      <h1 style="margin-bottom:4px">Fotograma a fotograma</h1>
+      <p class="muted" style="margin-top:0">Sube la imagen con la que empieza el vídeo y la imagen con la que termina, describe qué pasa entre medias y ASCV2 crea el vídeo que va de una a otra (motor LTX, de 5 a 20 s).</p>
+      ${ready ? "" : `<div class="note warn"><b>Necesitas el motor LTX.</b> Es el que sabe ir de un fotograma inicial a uno final. Elige una opción (se descarga una vez y queda en tu disco):
+        <div class="row" style="margin-top:8px"><button class="primary" id="dl-ltx23">LTX-2.3 int4 · ≈29 GB · sin cuenta</button>
+        <button id="dl-ltx25">LTX-2.5 q8 · ≈75 GB · requiere cuenta de Hugging Face</button></div>
+        <p class="small" style="margin:8px 0 0">LTX-2.5 necesita aceptar su licencia en Hugging Face y guardar tu token en el <a href="#/modelos">Gestor de modelos</a>. Cuando termine la descarga, vuelve a esta pestaña.</p></div>`}
+      <h2>1 · Los dos fotogramas</h2>
+      <div class="grid pair">${drop("d1", ss.uploadUrl, "Fotograma 1 · inicio", "Imagen inicial")}${drop("d2", ss.endUrl, "Fotograma 2 · final", "Imagen final")}</div>
+      <div class="row"><button class="small ghost" id="swap" ${ss.upload && ss.endUpload ? "" : "disabled"}>⇄ Intercambiar</button>
+        <span class="small muted">Funciona mejor si las dos fotos son de la misma escena o del mismo sujeto. Si tienen distinta proporción, el final se ajusta a la del inicio.</span></div>
+      ${promptHtml(ss, FLF_CHIPS, 2)}
+      <h2>3 · Calidad y fidelidad</h2>
+      <div class="row"><div class="seg" role="radiogroup">
+        <button data-preset="draft" class="${ss.preset === "draft" ? "on" : ""}">⚡ Borrador</button>
+        <button data-preset="final" class="${ss.preset === "final" ? "on" : ""}">🎬 Final</button></div></div>
+      <div><label>¿Cuánto debe parecerse el último fotograma a tu imagen final?</label>
+        <div class="seg"><button data-str="1" class="${(ss.endStrength || 1) === 1 ? "on" : ""}">Alta (1,0)</button><button data-str="0.7" class="${ss.endStrength === 0.7 ? "on" : ""}">Media (0,7)</button></div>
+        <p class="help">Alta: termina lo más cerca posible de tu imagen final (recomendado). Media: deja al modelo más libertad para que el movimiento sea natural (es el valor que usa Lightricks para inicio/final); el final se parecerá, pero no será idéntico.</p></div>
+      ${ready ? settingsHtml(ss, cat) : ""}
+      <button class="big primary" id="go" ${ready ? "" : "disabled"}>🎬 Crear vídeo entre los dos fotogramas</button>
+    </section>
+    <section class="card stack" id="out"></section></div>`;
+  const set = (isEnd) => (f) => guard(async () => { const r = await uploadImage(f); if (!r) return; if (isEnd) { ss.endUpload = r.upload; ss.endUrl = r.url; } else { ss.upload = r.upload; ss.uploadUrl = r.url; } renderFlf(); });
+  wireDrop($("#d1"), $("#d1-f"), set(false));
+  wireDrop($("#d2"), $("#d2-f"), set(true));
+  $("#swap").onclick = () => { [ss.upload, ss.endUpload] = [ss.endUpload, ss.upload]; [ss.uploadUrl, ss.endUrl] = [ss.endUrl, ss.uploadUrl]; renderFlf(); };
+  $("#dl-ltx23")?.addEventListener("click", (ev) => guard(async () => { await api("/api/models/download", { method: "POST", json: { ids: ["ltx23-q4"] } }); toast("Descarga de LTX-2.3 iniciada. Puedes seguirla en el Gestor de modelos.", "ok"); ev.target.disabled = true; }, ev.target));
+  $("#dl-ltx25")?.addEventListener("click", () => { location.hash = "#/modelos"; toast("Busca «LTX-2.5 MLX q8» y pulsa Descargar (antes guarda tu token).", ""); });
+  wirePrompt(ss);
+  $$("[data-preset]").forEach((b) => (b.onclick = () => { ss.preset = b.dataset.preset; ss.resolution = null; ss.steps = null; renderFlf(); }));
+  $$("[data-str]").forEach((b) => (b.onclick = () => { ss.endStrength = +b.dataset.str; $$("[data-str]").forEach((x) => x.classList.toggle("on", x === b)); }));
+  if (ready) wireSettings(ss, renderFlf);
+  $("#go").onclick = (ev) => guard(async () => {
+    ss.prompt = $("#prompt").value;
+    if (!ss.upload || !ss.endUpload) throw new Error("Sube los dos fotogramas: el inicial y el final");
+    if (!ss.prompt.trim()) throw new Error("Describe qué pasa entre los dos fotogramas");
+    const t = await api("/api/generate", { method: "POST", json: settingsBody(ss) });
+    ss.task = t.id; ss.result = null; drawOut(ss);
+  }, ev.target);
+  drawOut(ss);
+}
+
+async function drawOut(ss) {
+  const out = $("#out"); if (!out) return;
   if (!ss.task) {
     const active = (await api("/api/tasks?kind=generate")).find((t) => ["queued", "running"].includes(t.state));
     if (active) ss.task = active.id;
@@ -420,89 +619,134 @@ async function drawOut() {
   if (ss.task) {
     pollTask(ss.task, (t) => {
       if (!$("#out")) return;
-      if (t.state === "done" && t.result) { ss.result = t.result; ss.task = null; drawResult(); return; }
+      if (t.state === "done" && t.result) { ss.result = t.result; ss.task = null; drawResult(ss); return; }
       const p = t.progress || {};
       const pct = p.total ? (100 * p.step) / p.total : 0;
       const el = t.started_at ? (Date.now() / 1000 - t.started_at) : 0;
-      const phase = { env: "Preparando entorno", preprocess: "Preparando imagen", enhance: "Mejorando texto", generate: "Generando", done: "Terminado" }[p.phase] || "En cola";
+      const phase = { env: "Preparando entorno", preprocess: "Preparando imagen", enhance: "Mejorando texto", generate: "Generando", export: "Exportando formatos", done: "Terminado" }[p.phase] || "En cola";
       $("#out").innerHTML = `<h2>${t.state === "error" ? "No se pudo generar" : t.state === "cancelled" ? "Cancelado" : "Generando tu vídeo…"}</h2>
         ${t.state === "error" ? `<div class="note err">${esc(t.error)}</div><div class="log">${esc((t.log || []).slice(-15).join("\n"))}</div>` :
         t.state === "cancelled" ? '<p class="muted">Se ha detenido la generación.</p>' :
         `<div class="row between small"><span>${esc(phase)}${p.total ? ` · paso ${p.step}/${p.total}` : ""}</span><span class="muted">${secs(el)}</span></div>
-         ${barHtml(pct, !p.total)}<p class="small muted mono">${esc(p.line || t.message || "")}</p>
+         ${barHtml(pct, !p.total)}<p class="small muted mono">${esc(p.line || p.message || t.message || "")}</p>
          <p class="small muted">Puedes seguir usando el Mac. Mientras genera, ASCV2 lo mantiene despierto. Los modelos grandes pueden tardar de minutos a más de una hora.</p>
          <button class="danger" id="cancel">Cancelar</button>`}
         ${["error", "cancelled"].includes(t.state) ? '<button id="dismiss">Cerrar</button>' : ""}`;
       $("#cancel")?.addEventListener("click", () => api(`/api/tasks/${t.id}/cancel`, { method: "POST" }));
-      $("#dismiss")?.addEventListener("click", () => { ss.task = null; drawOut(); });
+      $("#dismiss")?.addEventListener("click", () => { ss.task = null; drawOut(ss); });
     }, 1000);
     return;
   }
-  if (ss.result) return drawResult();
+  if (ss.result) return drawResult(ss);
   out.innerHTML = `<div class="empty"><div class="big-ico">🎬</div><h2>Tu vídeo aparecerá aquí</h2>
-    <p>Sube una imagen, describe el movimiento y pulsa <b>Generar</b>.</p>
+    <p>${ss.flf ? "Sube los dos fotogramas, describe la transición y pulsa <b>Crear vídeo</b>." : "Sube una imagen, describe el movimiento y pulsa <b>Generar</b>."}</p>
     <p class="small muted">Cada vídeo se guarda en <code>ASCV2/projects/</code> con un JSON de trazabilidad (modelo, semilla, pasos, tiempo y memoria) para poder repetirlo idéntico.</p></div>`;
 }
 
-function resultHtml(t, { compact = false } = {}) {
+function exportsHtml(job, aspect, exportsDone, cat) {
+  const done = new Map((exportsDone || []).map((x) => [x.id, x]));
+  const aspects = Object.entries(cat.aspects);
+  return `<details class="exportbox"><summary><b>⇪ Exportar para redes sociales u otros formatos</b>${done.size ? ` <span class="pill ok">${done.size} hecho${done.size > 1 ? "s" : ""}</span>` : ""}</summary>
+    <div class="stack" style="margin-top:10px">
+      ${done.size ? `<div class="row">${[...done.values()].map((x) => `<a class="btn small" href="/files/${esc(job)}/${esc(x.file)}" download>⬇ ${esc(x.id)} · ${x.width}×${x.height}</a>`).join("")}</div>` : ""}
+      <div><label>Proporción final</label><select data-exp-aspect>${aspects.map(([k, a]) => `<option value="${esc(k)}" ${(aspect || "auto") === k ? "selected" : ""}>${esc(a.label)}${a.networks.length ? " — " + esc(a.networks.slice(0, 3).join(", ")) : ""}</option>`).join("")}</select>
+        <p class="help">Si eliges una proporción distinta a la del vídeo se recorta al centro.</p></div>
+      <div class="exports">${cat.exports.map((x) => `<label class="check exp ${x.available ? "" : "off"}"><input type="checkbox" data-exp-id="${esc(x.id)}" ${x.available ? "" : "disabled"}>
+        <span><b>${esc(x.label)}</b>${done.has(x.id) ? ' <span class="pill ok">hecho</span>' : ""}<br><span class="small muted">${esc(x.networks.join(" · "))}</span></span></label>`).join("")}</div>
+      <div class="row"><button class="primary small" data-exp-go="${esc(job)}">Exportar</button><span class="small muted" data-exp-msg></span></div></div></details>`;
+}
+
+function wireExports(root, onDone) {
+  $$("[data-exp-go]", root).forEach((b) => (b.onclick = () => guard(async () => {
+    const box = b.closest(".exportbox");
+    const ids = $$("[data-exp-id]", box).filter((x) => x.checked).map((x) => x.dataset.expId);
+    if (!ids.length) throw new Error("Marca al menos un formato");
+    const t = await api("/api/export", { method: "POST", json: { job: b.dataset.expGo, formats: ids, aspect: $("[data-exp-aspect]", box).value } });
+    const msg = $("[data-exp-msg]", box);
+    pollTask(t.id, (x) => {
+      msg.textContent = x.state === "error" ? `Error: ${x.error}` : x.message || x.state;
+      if (x.state === "done") { toast("Exportación terminada", "ok"); onDone(); }
+    }, 1000);
+  }, b)));
+}
+
+function resultHtml(t, cat, { compact = false } = {}) {
   const job = t.job; const v = `/files/${job}/${t.output.file}`;
-  const mem = t.memory || {};
+  const mem = t.memory || {}; const pr = t.params || {};
+  const enh = (t.prompt || {}).enhancer || {};
+  const enhTxt = { vlm: "mejorado mirando la foto", llm: "mejorado con LLM de texto", plantilla: "mejorado con plantilla" }[enh.backend];
   return `<video class="player" src="${esc(v)}" controls autoplay loop playsinline></video>
     <div class="row"><a class="btn primary" href="${esc(v)}" download>⬇ Descargar MP4</a>
       <a class="btn" href="/files/${esc(job)}/video.json" target="_blank">JSON</a>
       <button data-cont="${esc(job)}">↪ Continuar desde el último fotograma</button>
+      <button data-tofl="${esc(job)}" class="ghost">⇢ Usar como fotograma 1</button>
       <button data-regen="${esc(job)}" class="ghost">Regenerar idéntico</button>
       ${S.status.is_mac ? `<button data-reveal="${esc(job)}" class="ghost">Mostrar en Finder</button>` : ""}</div>
+    ${exportsHtml(job, pr.aspect, t.exports, cat)}
+    ${(t.export_errors || []).length ? `<div class="note warn small">No se pudieron crear: ${t.export_errors.map((x) => esc(x.id)).join(", ")}.</div>` : ""}
     ${compact ? "" : `<dl class="kv">
+      <dt>Tipo</dt><dd>${t.workflow === "flf" ? `Fotograma a fotograma (fidelidad final ${fmtNum(pr.end_strength ?? 1)})` : "Imagen a vídeo"}</dd>
       <dt>Motor</dt><dd>${esc(t.engine_label)} ${t.model ? `· ${esc(t.model.id)} <span class="faint mono">${esc((t.model.revision_commit || "").slice(0, 10))}</span>` : ""}</dd>
-      <dt>Formato</dt><dd>${t.params.width}×${t.params.height} · ${t.params.frames} fotogramas · ${t.params.fps} fps · ${(t.output.duration_s ?? t.params.frames / t.params.fps).toFixed(1)} s${t.output.has_audio ? " · con audio" : ""}</dd>
-      <dt>Semilla · pasos</dt><dd>${t.params.seed} · ${esc(t.params.steps ?? "—")}${t.params.guide_scale != null ? ` · guía ${esc(t.params.guide_scale)}` : ""}</dd>
+      <dt>Formato</dt><dd>${pr.width}×${pr.height} · ${pr.frames} fotogramas · ${pr.fps} fps · ${fmtNum(t.output.duration_s ?? pr.frames / pr.fps)} s${pr.aspect && pr.aspect !== "auto" ? ` · ${esc(pr.aspect)}` : ""}${t.output.has_audio ? " · con audio" : ""}</dd>
+      <dt>Semilla · pasos</dt><dd>${pr.seed} · ${esc(pr.steps ?? "—")}${pr.guide_scale != null ? ` · guía ${esc(pr.guide_scale)}` : ""}</dd>
       <dt>Tiempo</dt><dd>${secs(t.timing.total_s)}${t.timing.per_step_s ? ` · ${t.timing.per_step_s.toFixed(1)} s/paso` : ""}</dd>
       <dt>Memoria</dt><dd>pico ${gb(mem.peak_footprint_bytes || mem.max_rss_bytes)} · presión ${dotHtml(mem.pressure_max || "unknown")} ${pressureTxt[mem.pressure_max] || "—"} · swap +${gb(mem.swap_increase_bytes || 0)}</dd>
-      <dt>Texto usado</dt><dd class="small">${esc(t.prompt.used)}</dd>
+      <dt>Texto usado</dt><dd class="small">${esc(t.prompt.used)}${enhTxt ? ` <span class="pill">${esc(enhTxt)}</span>` : ""}</dd>
       ${t.comparison_with_original ? `<dt>Comparación</dt><dd>${t.comparison_with_original.identical_bytes ? "Idéntico bit a bit ✓" : t.comparison_with_original.identical_pixels ? "Píxeles idénticos ✓" : `PSNR ${t.comparison_with_original.psnr_db} dB`}</dd>` : ""}
-    </dl>${(mem.flags || []).length ? `<div class="note warn">Aviso de memoria: ${esc(mem.flags.join(", "))}. Prueba una resolución menor, menos fotogramas o un modelo q4.</div>` : ""}`}`;
+    </dl>${(mem.flags || []).length ? `<div class="note warn">Aviso de memoria: ${esc(mem.flags.join(", "))}. Prueba una resolución menor, menos duración o un modelo q4.</div>` : ""}`}`;
 }
 
-function wireResultButtons(root) {
+function wireResultButtons(root, refresh) {
   $$("[data-cont]", root).forEach((b) => (b.onclick = () => guard(async () => {
     const r = await api("/api/projects/lastframe", { method: "POST", json: { job: b.dataset.cont } });
     Object.assign(S.studio, { upload: r.upload, uploadUrl: r.url, prompt: "", result: null });
-    location.hash = "#/estudio"; if (location.hash === "#/estudio") router();
+    if (location.hash === "#/estudio") router(); else location.hash = "#/estudio";
     toast("Último fotograma cargado como nueva imagen de entrada", "ok");
+  }, b)));
+  $$("[data-tofl]", root).forEach((b) => (b.onclick = () => guard(async () => {
+    const r = await api("/api/projects/lastframe", { method: "POST", json: { job: b.dataset.tofl } });
+    Object.assign(S.flf, { upload: r.upload, uploadUrl: r.url, result: null });
+    if (location.hash === "#/fotogramas") router(); else location.hash = "#/fotogramas";
+    toast("Último fotograma cargado como fotograma 1: elige ahora el final", "ok");
   }, b)));
   $$("[data-regen]", root).forEach((b) => (b.onclick = () => guard(async () => {
     const t = await api("/api/projects/regenerate", { method: "POST", json: { job: b.dataset.regen } });
-    S.studio.task = t.id; S.studio.result = null; location.hash = "#/estudio"; router();
+    S.studio.task = t.id; S.studio.result = null; if (location.hash === "#/estudio") router(); else location.hash = "#/estudio";
   }, b)));
   $$("[data-reveal]", root).forEach((b) => (b.onclick = () => guard(() => api("/api/admin/reveal", { method: "POST", json: { job: b.dataset.reveal } }), b)));
+  wireExports(root, refresh);
 }
 
-function drawResult() {
-  const t = S.studio.result; const out = $("#out"); if (!out) return;
-  out.innerHTML = `<div class="row between"><h2 style="margin:0">Vídeo listo ✓</h2><button class="small ghost" id="newv">Nuevo</button></div>${resultHtml(t)}`;
-  $("#newv").onclick = () => { S.studio.result = null; drawOut(); };
-  wireResultButtons(out);
+async function drawResult(ss) {
+  const t = ss.result; const out = $("#out"); if (!out) return;
+  const cat = await formatsCatalog();
+  out.innerHTML = `<div class="row between"><h2 style="margin:0">Vídeo listo ✓</h2><button class="small ghost" id="newv">Nuevo</button></div>${resultHtml(t, cat)}`;
+  $("#newv").onclick = () => { ss.result = null; drawOut(ss); };
+  wireResultButtons(out, async () => {
+    const fresh = await fetch(`/files/${t.job}/video.json`, { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+    if (fresh) { ss.result = fresh; drawResult(ss); }
+  });
 }
 
 // =====================================================================
 // PROYECTOS
 // =====================================================================
 async function renderProjects() {
-  const list = await api("/api/projects");
+  const [list, cat] = await Promise.all([api("/api/projects"), formatsCatalog()]);
   if (!list.length) { view.innerHTML = `<div class="card empty"><div class="big-ico">📁</div><h2>Aún no hay vídeos</h2><p>Genera el primero en el <a href="#/estudio">Estudio</a>.</p></div>`; return; }
   view.innerHTML = `<div class="row between"><h1>Proyectos</h1><span class="muted small">${list.length} vídeos · ASCV2/projects/</span></div>
     <div class="grid cards">${list.map((p) => `<article class="card vcard">
       <video src="${esc(p.video_url)}" preload="metadata" controls muted playsinline poster="${esc(p.image_url)}"></video>
       <div class="body stack"><div class="prompt">${esc(p.prompt)}</div>
-        <div class="row small muted"><span class="pill">${esc(p.engine)}</span><span class="pill">${esc(presetTxt[p.preset] || p.preset)}</span>
-          <span>${esc(p.size)}</span><span>semilla ${esc(p.seed)}</span><span>${secs(p.time_s)}</span>${dotHtml(p.pressure_max || "unknown")}</div>
+        <div class="row small muted">${p.workflow === "flf" ? '<span class="pill accent">fotograma a fotograma</span>' : ""}<span class="pill">${esc(p.engine)}</span><span class="pill">${esc(presetTxt[p.preset] || p.preset)}</span>
+          <span>${esc(p.size)}</span>${p.duration_s ? `<span>${fmtNum(p.duration_s)} s</span>` : ""}<span>semilla ${esc(p.seed)}</span><span>${secs(p.time_s)}</span>${dotHtml(p.pressure_max || "unknown")}</div>
         <div class="row"><a class="btn small" href="${esc(p.video_url)}" download>⬇ MP4</a><a class="btn small ghost" href="${esc(p.json_url)}" target="_blank">JSON</a>
           <button class="small ghost" data-cont="${esc(p.job)}">↪ Continuar</button><button class="small ghost" data-regen="${esc(p.job)}">Regenerar</button>
           <button class="small danger" data-del="${esc(p.job)}">Borrar</button></div>
+        ${exportsHtml(p.job, p.aspect, p.exports, cat)}
         <div class="small faint mono">${esc(p.job)}</div></div></article>`).join("")}</div>`;
-  wireResultButtons(view);
-  $$("[data-del]").forEach((b) => (b.onclick = () => { if (confirm("¿Borrar este vídeo y su JSON?")) guard(async () => { await api(`/api/projects/${encodeURI(b.dataset.del)}`, { method: "DELETE" }); renderProjects(); }, b); }));
+  wireResultButtons(view, renderProjects);
+  $$("[data-del]").forEach((b) => (b.onclick = () => { if (confirm("¿Borrar este vídeo, sus exportaciones y su JSON?")) guard(async () => { await api(`/api/projects/${encodeURI(b.dataset.del)}`, { method: "DELETE" }); renderProjects(); }, b); }));
 }
 
 // =====================================================================
@@ -510,7 +754,7 @@ async function renderProjects() {
 // =====================================================================
 async function renderModels() {
   const [models, envs, tasks, pk, tok] = await Promise.all([api("/api/models"), api("/api/envs"), api("/api/tasks"), api("/api/packages"), api("/api/token")]);
-  const visible = models.filter((m) => !m.hidden_in_packages || m.installed || ["wan5b-q4-conv", "prompt-llm"].includes(m.id));
+  const visible = models.filter((m) => !m.hidden_in_packages || m.installed || ["wan5b-q4-conv", "prompt-llm", "prompt-vlm"].includes(m.id));
   view.innerHTML = `<h1>Gestor de modelos</h1>
     <div class="grid three" style="margin-bottom:18px">${Object.entries(pk).map(([id, p]) => `<div class="card flat stack">
       <div class="row between"><h3 style="margin:0">${esc(p.label)}</h3><b>${p.size_gb.toFixed(0)} GB</b></div><p class="small muted">${esc(p.purpose)}</p>
@@ -674,13 +918,21 @@ async function renderHelp() {
   view.innerHTML = `<div class="grid two"><section class="card stack"><h1>Ayuda</h1>
     <h3>Cómo conseguir buenos resultados</h3>
     <ul><li>Describe <b>sujeto + acción + cámara + luz</b>: «la mujer sonríe y gira la cabeza, la cámara se acerca despacio, luz cálida de atardecer».</li>
-      <li>Activa <b>Mejorar el texto</b> si escribes frases muy cortas: los modelos se mueven poco con textos de 3 palabras.</li>
-      <li>Usa <b>Borrador</b> para probar ideas en minutos y <b>Final</b> cuando te guste el resultado. Repite con la <b>misma semilla</b> para conservar el movimiento.</li>
-      <li>Para vídeos más largos: genera un clip y pulsa <b>«Continuar desde el último fotograma»</b>.</li></ul>
+      <li>Pulsa <b>✨ Mejorar ahora y revisar</b>: reescribe tu idea con las instrucciones oficiales del motor elegido (Wan 2.2 prefiere frases cortas sobre el movimiento; LTX, un párrafo con el sonido). Con el modelo de visión instalado, además <b>mira tu foto</b>.</li>
+      <li>Usa <b>Borrador</b> para probar ideas en minutos y <b>Final</b> cuando te guste el resultado. Fija la <b>semilla</b> (Opciones avanzadas) para conservar el movimiento.</li>
+      <li><b>Proporción y redes:</b> elige 9:16 para TikTok, Reels y Shorts; 16:9 para YouTube; 4:5 o 1:1 para el muro de Instagram y Facebook. Marca «MP4 · H.264 · Full HD» en <i>Formatos de salida</i> para subirlo directamente.</li>
+      <li><b>Duración:</b> Wan genera hasta ≈5 s; LTX hasta 20 s (cuanto más largo, más memoria). Para más: «Continuar desde el último fotograma».</li>
+      <li><b>Fotograma a fotograma:</b> sube una foto inicial y otra final de la misma escena y describe qué pasa entre medias (5–20 s, motor LTX).</li></ul>
+    <h3>Qué significa cada opción avanzada</h3>
+    <ul class="small"><li><b>Semilla:</b> el «azar» de la generación. Misma semilla + mismos ajustes = mismo vídeo.</li>
+      <li><b>Pasos:</b> cuántas veces se refina el vídeo. Más = más detalle y más tiempo. FastWan y LTX destilado usan pasos fijos.</li>
+      <li><b>Guía (CFG):</b> cuánto obedece al texto. Alto = literal (puede saturar); bajo = natural (puede ignorar partes).</li>
+      <li><b>Resolución:</b> píxeles del vídeo. Más = más detalle, tiempo y memoria.</li>
+      <li><b>Texto negativo:</b> lo que no quieres ver. Vacío = el oficial del modelo.</li></ul>
     <h3>Si algo va mal</h3>
     <ul><li><b>Va muy lento o el Mac se atasca:</b> cierra otras apps, baja resolución o fotogramas, o usa un modelo q4. En el asistente puedes ampliar la memoria para la GPU.</li>
       <li><b>Error de memoria:</b> el motor se detiene solo; prueba Borrador o LTX con poca RAM.</li>
-      <li><b>macOS no abre la app:</b> clic derecho → Abrir, o Ajustes del Sistema → Privacidad y seguridad → «Abrir igualmente».</li>
+      <li><b>Cómo se abre ASCV2:</b> doble clic en «Abrir ASCV2» (ventana de Terminal). Deja esa ventana abierta mientras uses ASCV2; si la cierras, ASCV2 se cierra.</li>
       <li><b>Se cortó la descarga:</b> Gestor de modelos → Reanudar. Continúa donde lo dejó.</li></ul>
     <p class="small muted">Documentación completa en <code>ASCV2/app/docs/</code> (Guía de usuario, Arquitectura, Evaluación, Modelos y licencias).</p></section>
     <section class="card stack"><h2>Sistema</h2><dl class="kv"><dt>Versión</dt><dd>${esc(st.version)}</dd><dt>Carpeta</dt><dd class="mono small">${esc(st.root)}</dd>
@@ -691,7 +943,7 @@ async function renderHelp() {
       <hr><div class="note warn">Antes de desconectar el disco, cierra ASCV2 y expúlsalo desde el Finder.</div>
       <button class="danger" id="quit">Cerrar ASCV2</button></section></div>`;
   $("#savecfg").onclick = (ev) => guard(async () => { await api("/api/config", { method: "POST", json: { seed_policy: $("#seedpol").value, fixed_seed: +$("#fixedseed").value } }); toast("Guardado", "ok"); }, ev.target);
-  $("#quit").onclick = () => { if (confirm("¿Cerrar ASCV2? Se detendrán las tareas en curso.")) api("/api/shutdown", { method: "POST" }).finally(() => { document.body.innerHTML = '<div class="view"><div class="card empty"><h2>ASCV2 se ha cerrado</h2><p>Ya puedes expulsar el disco. Para volver, abre «Abrir ASCV2».</p></div></div>'; }); };
+  $("#quit").onclick = () => { if (confirm("¿Cerrar ASCV2? Se detendrán las tareas en curso.")) api("/api/shutdown", { method: "POST" }).finally(() => { document.body.innerHTML = '<div class="view"><div class="card empty"><h2>ASCV2 se ha cerrado</h2><p>Ya puedes cerrar la ventana de Terminal y expulsar el disco. Para volver, doble clic en «Abrir ASCV2».</p></div></div>'; }); };
 }
 
 router();

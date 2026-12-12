@@ -4,15 +4,21 @@ Esta guía no requiere usar la terminal. Para la referencia técnica ver [ARQUIT
 
 ## 1. Abrir y cerrar
 
-- **Abrir:** doble clic en **«Abrir ASCV2»** dentro de la carpeta `ASCV2` del disco. Se abre el
-  navegador en `http://127.0.0.1:7861` (solo tu Mac puede acceder; no se expone a la red).
+- **Abrir:** doble clic en **«Abrir ASCV2»** dentro de la carpeta `ASCV2` del disco. Se abre una
+  ventana de **Terminal** que arranca ASCV2 y, a los pocos segundos, el navegador en
+  `http://127.0.0.1:7861` (solo tu Mac puede acceder; no se expone a la red).
 - La primera vez en otro Mac, o si el disco se monta con otro nombre, la app **se repara sola**
   (1–2 min) recreando el entorno desde `uv.lock`; no se vuelven a descargar modelos.
-- Mientras ASCV2 está abierto verás su **icono en el Dock**. Si cierras la pestaña del navegador,
-  haz clic en ese icono (o doble clic otra vez en «Abrir ASCV2») para volver.
-- **Cerrar:** clic derecho en el icono del Dock → **Salir**, o *Ayuda → Cerrar ASCV2* en la web.
+- **Deja abierta la ventana de Terminal** mientras uses ASCV2 (puedes minimizarla con ⌘M). Si cierras
+  la pestaña del navegador, doble clic otra vez en «Abrir ASCV2»: como ya está abierto, solo abre el
+  navegador y esa segunda ventana se cierra sola.
+- **Cerrar:** *Ayuda → Cerrar ASCV2* en la web, Ctrl+C en la ventana de Terminal o cerrar esa ventana.
   Después **expulsa el disco** antes de desconectarlo.
-- **¿No se abre?** Doble clic en **«Diagnóstico ASCV2»**: arranca en Terminal y muestra el error.
+- **¿No arranca?** El error aparece en la propia ventana de Terminal (y en `logs/lanzador.log`).
+- **¿Por qué Terminal?** En la versión 1.0.1 el lanzador era una mini-app de AppleScript que en algunos
+  Mac no llegaba a arrancar el servidor y no aparecía en *Privacidad y seguridad* para autorizarla.
+  Terminal ya tiene permiso para leer el disco externo, así que desde 2.0 el lanzador usa ese camino
+  (el mismo que el antiguo «Diagnóstico ASCV2», que sí funcionaba).
 
 ## 2. Asistente de primer arranque (7 pasos)
 
@@ -22,8 +28,8 @@ Esta guía no requiere usar la terminal. Para la referencia técnica ver [ARQUIT
    ámbar tienen botón de arreglo (*Preparar disco*, *Ajustar* el límite de GPU; piden la contraseña de
    administrador y el ajuste de GPU se pierde al reiniciar, que es lo seguro).
 2. **Paquete:** *Básico* (~41 GB: borrador FastWan + Wan 5B q4), *Recomendado* (~136 GB: + Wan 5B q8 y
-   LTX-2.5 con audio) o *Completo* (~193 GB: + Wan A14B y LTX-2.3 int4). Opcional: el LLM local de
-   mejora de prompts (2,3 GB).
+   LTX-2.5 con audio) o *Completo* (~193 GB: + Wan A14B y LTX-2.3 int4). Opcional: la mejora del
+   texto con el modelo de visión local Qwen3-VL-4B (3,1 GB), que mira tu foto.
 3. **Licencias y token:** resumen en lenguaje llano de cada licencia, con enlace al texto completo. LTX-2.5
    es un repositorio *con acceso restringido*: acepta sus condiciones en la web de Hugging Face y pega
    aquí tu token (`hf_…`); se guarda en el **Llavero de macOS**, nunca en un archivo.
@@ -40,19 +46,60 @@ Puedes volver a abrir el asistente desde *Gestor de modelos*.
 ## 3. Estudio: animar una foto
 
 1. Arrastra una foto (JPG, PNG, HEIC, WebP…) o haz clic para elegirla.
-2. Describe **qué se mueve y cómo se mueve la cámara**. Los botones rápidos añaden términos de cámara
-   (acercamiento, paneo, travelling…). *Mejorar prompt* propone una versión en inglés más detallada
-   (con el LLM local si está instalado; si no, con una plantilla) y puedes editarla antes de usarla.
-3. **Borrador** (rápido, para probar ideas) o **Final** (calidad). El motor por defecto de cada uno sale
-   de la configuración o de la evaluación comparativa.
-4. *Opciones avanzadas*: motor, semilla, resolución, fotogramas, pasos, guía, prompt negativo,
-   ajuste de la imagen (*auto*: recorta si la proporción difiere < 20 %, si no rellena con fondo
-   desenfocado). Con LTX: **fotograma final** opcional.
-5. **Generar vídeo.** Verás el avance paso a paso y el tiempo. Puedes cancelar.
+2. Describe **qué se mueve y cómo se mueve la cámara**. Los botones rápidos añaden términos de cámara.
+   **✨ Mejorar ahora y revisar** reescribe tu idea con las **instrucciones oficiales del motor
+   elegido** y te deja usarla o retocarla:
+   - **Wan 2.2** (FastWan, 5B, A14B): inglés, ≤ 100 palabras, solo el movimiento del sujeto y de la
+     cámara, sin repetir lo que ya se ve en la foto (instrucciones `I2V_A14B_EN_SYS_PROMPT` de Wan2.2).
+   - **LTX-2.3 / 2.5:** un párrafo cronológico en presente continuo con el **sonido** integrado y sin
+     inventar movimientos de cámara (instrucciones del mejorador de LTX). LTX-2.5 prefiere
+     descripciones largas (150–220 palabras).
+   - Con el modelo de visión **Qwen3-VL-4B** instalado, la mejora **mira la foto** (como los
+     mejoradores oficiales). Si no, usa el LLM de texto Qwen3-4B o una plantilla por motor. La casilla
+     *Mejorar el texto al generar* hace lo mismo automáticamente al pulsar Generar.
+3. **Borrador** (rápido, para probar ideas) o **Final** (calidad) y el **motor**.
+4. **Formato y duración:**
+   - **Proporción:** *Como la foto*, 16:9, 9:16, 1:1, 4:5, 2:3 o 21:9. Debajo verás en qué redes
+     encaja (p. ej. 9:16 → TikTok, Reels, Shorts, Historias; 16:9 → YouTube; 4:5 → muro de
+     Instagram/Facebook; 2:3 → Pinterest). El vídeo se **genera directamente** en esa proporción con
+     el mismo número de píxeles que admite el modelo.
+   - **Duración:** desde **3 s** hasta el máximo del modelo (Wan 5B y FastWan ≈ 5 s a 24 fps; Wan
+     A14B ≈ 5 s a 16 fps; LTX **20 s**). Si eliges más de lo probado en 24 GB aparece un aviso de
+     memoria (ámbar o rojo).
+   - **Formatos de salida:** además del MP4 original, marca los que quieras: MP4 H.264 Full HD
+     (todas las redes), HD 720, HEVC (Apple, mitad de tamaño), ProRes 422 HQ (edición), WebM VP9
+     (webs) o GIF. Con una proporción de red, el Full HD sale exacto (p. ej. 1080×1920).
+   - *Se generará:* muestra el tamaño, los fotogramas y los segundos exactos antes de generar.
+5. **Opciones avanzadas** (todas con valor recomendado, explicación y botón *Restablecer*):
+   - **Semilla:** Aleatoria o Fija. Misma semilla + mismos ajustes = mismo vídeo.
+   - **Resolución:** Baja / Media / Alta (área en píxeles).
+   - **Pasos de difusión** (deslizador, p. ej. 8–50 en Wan 5B): más = más detalle y más tiempo.
+     FastWan (3) y LTX destilado (8+3) los fijan.
+   - **Guía del texto (CFG)** (1–10): alto = más literal (puede saturar); bajo = más natural.
+   - **Si la foto no tiene la proporción elegida:** automático, recortar o rellenar con la propia foto
+     desenfocada.
+   - **Modo LTX** y **ahorro de memoria**, y **texto negativo** (vacío = el oficial del modelo).
+6. **Generar vídeo.** Verás el avance paso a paso y el tiempo. Puedes cancelar.
 
-Resultado: reproducir, descargar, ver el JSON de trazabilidad, **continuar desde el último fotograma**
-(encadenar planos), **regenerar** (repite con la misma semilla y comprueba si sale idéntico) y
-mostrar en Finder.
+Resultado: reproducir, descargar, ver el JSON de trazabilidad, **exportar** a otros formatos y
+proporciones (también más tarde, desde Proyectos), **continuar desde el último fotograma**, **usar como
+fotograma 1** de un vídeo fotograma a fotograma, **regenerar** (misma semilla) y mostrar en Finder.
+
+## 3 bis. Fotograma a fotograma (Fase 2)
+
+Crea un vídeo que **empieza en una imagen y termina en otra**:
+
+1. Sube el **fotograma 1** (inicio) y el **fotograma 2** (final). *Intercambiar* les da la vuelta.
+   Funciona mejor si son de la misma escena o del mismo sujeto.
+2. Describe qué pasa entre los dos («se gira hacia la cámara y sonríe»). La mejora del texto usa unas
+   instrucciones específicas de transición y, con Qwen3-VL, **mira las dos imágenes**.
+3. **Fidelidad al final:** *Alta (1,0)* termina lo más cerca posible de tu imagen final; *Media (0,7)*
+   da más naturalidad al movimiento (valor de Lightricks para inicio/final).
+4. Duración de **5 a 20 s**, proporción y formatos como en el Estudio.
+
+Usa el motor **LTX** (es el que admite fotograma final). Si no lo tienes, la pestaña ofrece
+descargarlo: **LTX-2.3 int4** (≈29 GB, sin cuenta) o **LTX-2.5 q8** (≈75 GB, requiere aceptar la
+licencia en Hugging Face y guardar el token).
 
 ### Consejos (24 GB)
 
@@ -64,8 +111,10 @@ mostrar en Finder.
 
 ## 4. Proyectos
 
-Todos los vídeos con su miniatura, motor, semilla y tiempo. Cada carpeta contiene `input.png`
-(original), `input_prepared.png` (lo que vio el modelo), `video.mp4`, `video.json` y `log.txt`.
+Todos los vídeos con su miniatura, motor, duración, semilla y tiempo, y un panel **Exportar** por vídeo.
+Cada carpeta contiene `input.png` (original), `input_prepared.png` (lo que vio el modelo),
+`end_prepared.png` (fotograma final, si lo hay), `video.mp4`, las exportaciones
+(`video_h264_1080.mp4`, `video_gif_480.gif`…), `video.json` y `log.txt`.
 
 ## 5. Gestor de modelos
 
@@ -78,3 +127,13 @@ Ver [EVALUACION](EVALUACION.md). En resumen: *Conjunto* (sube las 10 imágenes d
 *Ejecutar* (elige motores y semillas; reanudable) → *Calcular métricas* → *Evaluación ciega* (cada
 evaluador puntúa 1–5 sin saber el motor) → *Informe* con la decisión y botón para aplicarla como
 motores por defecto.
+
+## 7. Actualizar ASCV2 (sin desinstalar)
+
+1. Descarga el zip nuevo y descomprímelo.
+2. Abre **`Instalar ASCV2.command`** (clic derecho → Abrir la primera vez).
+3. El instalador encuentra tu ASCV2 en el disco externo y pregunta **«Actualizar»**. Si estaba abierto,
+   lo cierra.
+4. Se sustituye solo la aplicación (`app/`) y el lanzador. **Se conservan** modelos, entornos,
+   proyectos, configuración y token. Los entornos que cambiaron se reinstalan solos (1–2 min) en el
+   siguiente arranque o uso. El registro queda en `logs/actualizaciones.log`.

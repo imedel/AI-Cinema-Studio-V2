@@ -1,7 +1,7 @@
 #!/bin/bash
-# Lanzador portátil de ASCV2 (lo ejecuta «Abrir ASCV2.app» o «Diagnóstico ASCV2.command»).
+# Lanzador portátil de ASCV2 (lo ejecuta «Abrir ASCV2.command» desde Terminal).
 #
-#   ascv2.sh            arranca ASCV2 (o, si ya está abierto, solo abre el navegador)
+#   ascv2.sh            arranca ASCV2 (o, si ya está abierto, solo abre el navegador y sale con código 10)
 #   ascv2.sh estado     imprime abierto | arrancando | parado   (siempre sale con código 0)
 #   ascv2.sh cerrar     apaga el servidor de forma ordenada
 #
@@ -45,7 +45,7 @@ pid_vivo() {  # pid_vivo FICHERO PATRÓN → éxito si el PID existe y su orden 
   p="$(cat "$1" 2>/dev/null)" || return 1
   case "$p" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$p" 2>/dev/null || return 1
-  ps -p "$p" -o command= 2>/dev/null | grep -q "$2"
+  ps -ww -p "$p" -o command= 2>/dev/null | grep -q "$2"
 }
 puerto() { local p; p="$(cat "$SERV_PORT" 2>/dev/null)"; case "$p" in ''|*[!0-9]*) echo 7861 ;; *) echo "$p" ;; esac; }
 responde() { /usr/bin/curl -s -m 2 "http://127.0.0.1:$(puerto)/api/ping" 2>/dev/null | grep -q '"ascv2"'; }
@@ -91,7 +91,7 @@ notify() {
 fail() {
   echo "ERROR: $1"
   rm -f "$LANZ_PID"
-  /usr/bin/osascript -e "display alert \"ASCV2 no pudo arrancar\" message \"$1\n\nRegistro: $LOG\n\nPara ver el error en pantalla, abre «Diagnóstico ASCV2» en la carpeta ASCV2.\" as critical" >/dev/null 2>&1 || true
+  /usr/bin/osascript -e "display alert \"ASCV2 no pudo arrancar\" message \"$1\n\nRegistro: $LOG\" as critical" >/dev/null 2>&1 || true
   exit 1
 }
 
@@ -100,11 +100,11 @@ case "$(estado)" in
   abierto)
     echo "ASCV2 ya está abierto en http://127.0.0.1:$(puerto)/"
     /usr/bin/open "http://127.0.0.1:$(puerto)/"
-    exit 0 ;;
+    exit 10 ;;   # 10 = ya estaba abierto (el .command cierra su ventana)
   arrancando)
-    echo "ASCV2 ya se está iniciando."
+    echo "ASCV2 ya se está iniciando en otra ventana; el navegador se abrirá solo."
     notify "ASCV2 se está iniciando; el navegador se abrirá solo."
-    exit 0 ;;
+    exit 10 ;;
 esac
 
 echo $$ >"$LANZ_PID"
@@ -135,7 +135,10 @@ CORE_PY="$ROOT/envs/core/bin/python"
 
 echo "Arrancando el servidor…"
 if [ "$EN_TERMINAL" = 1 ]; then
-  echo "Deja esta ventana abierta mientras uses ASCV2 (Ctrl+C para cerrarlo)."
+  echo "Abriendo el navegador en http://127.0.0.1:7861 (o el siguiente puerto libre)…"
+  echo "IMPORTANTE: deja esta ventana abierta mientras uses ASCV2 (puedes minimizarla con ⌘M)."
+  echo "Para cerrar ASCV2: en la web, Ayuda → «Cerrar ASCV2», o pulsa Ctrl+C aquí."
+  echo
   "$CORE_PY" -m ascv2 serve
 else
   "$CORE_PY" -m ascv2 serve >>"$ROOT/logs/servidor.log" 2>&1 </dev/null

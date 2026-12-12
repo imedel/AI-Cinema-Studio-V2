@@ -4,8 +4,8 @@ Modo por defecto ``--distilled`` (8 + 3 pasos) con ``--low-ram``: transmite los
 bloques del transformer desde el disco en cada paso, lo que permite el q8 en un
 Mac de 24 GB (por eso importa que el disco sea Thunderbolt). Fotogramas 8k+1.
 
-Admite fotograma final (``end_image``): se añade como guía en el último frame,
-lo que deja preparada la interpolación entre clips de fases posteriores.
+Admite fotograma final (``end_image``): se añade como guía en el último fotograma.
+Es la base de «Fotograma a fotograma» (Fase 2): vídeo del fotograma 1 al 2.
 """
 
 from __future__ import annotations
@@ -44,7 +44,12 @@ class LTXEngine(Engine):
             "-o", str(req.output),
         ]
         if req.end_image:
-            cmd += ["--image", str(req.end_image), "last", "1.0", "guide"]
+            # Fotograma final como guía en el último fotograma (docs/PIPELINES.md de ltx-2-mlx:
+            # «--image start.png 0 1.0 --image end.png last 1.0»). La vinculación «guide» es la
+            # válida para «last»; 0.7 es el valor de Lightricks para inicio/final más libre.
+            s = req.extra.get("end_strength")
+            s = 1.0 if s is None else max(0.1, min(float(s), 1.0))
+            cmd += ["--image", str(req.end_image), "last", f"{s:g}", "guide"]
         flag = {"distilled": "--distilled", "two-stage": "--two-stage", "one-stage": "--one-stage",
                 "two-stages-hq": "--two-stages-hq"}.get(mode, "--distilled")
         cmd.append(flag)
