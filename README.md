@@ -30,7 +30,7 @@ Requisitos: Mac con chip Apple (objetivo: **M4 Pro 24 GB**), macOS 14+ (recomend
 externo **Thunderbolt formateado en APFS** con 50–200 GB libres según el paquete, e internet durante
 la instalación y las descargas.
 
-1. Descarga `AI-Cinema-Studio-V2.zip` y descomprímelo (doble clic).
+1. Descarga `AI-Cinema-Studio-V2.zip` y descomprímelo (doble clic): aparece la carpeta `AI-Cinema-Studio-V2-<versión>`.
 2. Haz **clic derecho → Abrir** sobre **`Instalar ASCV2.command`** (la primera vez macOS pide
    confirmación porque el script no está firmado; si lo bloquea: *Ajustes del Sistema → Privacidad y
    seguridad → Abrir igualmente*).
@@ -50,7 +50,7 @@ A partir de ahí: **doble clic en «Abrir ASCV2»** dentro de la carpeta del dis
 de **Terminal** que arranca ASCV2 y el navegador; déjala abierta (⌘M para minimizarla). Cerrar esa
 ventana, pulsar Ctrl+C en ella o *Ayuda → Cerrar ASCV2* cierra ASCV2.
 
-**Actualizar desde 1.x:** descomprime el zip nuevo y abre `Instalar ASCV2.command`. Detecta tu
+**Actualizar desde 1.x o 2.0:** borra de *Descargas* las carpetas de versiones anteriores, descomprime el zip nuevo y abre `Instalar ASCV2.command` (o en Terminal: `bash ` y arrastra el archivo). La primera línea indica la versión que instala. Detecta tu
 instalación en el disco externo, ofrece **«Actualizar»**, cierra ASCV2 si estaba abierto, sustituye
 solo la carpeta `app/` y el lanzador, y conserva modelos, entornos, proyectos, configuración y token.
 Los entornos cuyo `uv.lock` cambió se reinstalan solos en el siguiente arranque o uso. No hay que

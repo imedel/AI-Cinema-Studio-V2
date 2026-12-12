@@ -1,5 +1,22 @@
 # Cambios
 
+## 2.0.1 · Actualización más robusta (2026-12-12)
+
+**Instalador / actualizar (Paso 7 de la guía)**
+- El instalador muestra al empezar qué versión instala y desde qué carpeta, para no ejecutar por
+  error el instalador viejo (macOS llama «AI-Cinema-Studio-V2 2» a la segunda descarga). El zip trae
+  ahora la carpeta con la versión en el nombre: `AI-Cinema-Studio-V2-2.0.1`.
+- Detección de la instalación anterior más amplia: pregunta primero a un ASCV2 abierto (puertos
+  7861–7865) dónde está instalado, y luego busca `ASCV2` hasta tres niveles dentro de cada disco y en
+  la carpeta de usuario. Si no la encuentra, avisa de que hay que elegir la carpeta ASCV2 o su disco.
+- Si los diálogos de macOS no se pueden mostrar, las preguntas se hacen en la propia ventana de
+  Terminal (sí/no, ruta escrita o arrastrada).
+- Ningún fallo termina en silencio: cualquier error muestra la línea y el motivo, y todo lo que
+  ocurre queda en `ASCV2/logs/instalacion.log` (o en `$TMPDIR/ascv2-instalacion.log` si aún no hay
+  carpeta).
+- Si `rsync` falla, la copia del programa se hace con `ditto` en una carpeta nueva y se intercambia
+  al terminar: nunca queda un programa a medio copiar. Espera a que ASCV2 se cierre antes de copiar.
+
 ## 2.0.0 · Mejoras de la Fase 1 y Fase 2 «Fotograma a fotograma» (2026-12-12)
 
 **Arranque**

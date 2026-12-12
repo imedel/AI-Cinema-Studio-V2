@@ -1,12 +1,13 @@
 # Solución de problemas
 
-Registros: `ASCV2/logs/lanzador.log` (arranque), `ASCV2/logs/servidor.log` (servidor web) y `log.txt` dentro de cada carpeta de vídeo.
+Registros: `ASCV2/logs/instalacion.log` (instalador), `ASCV2/logs/lanzador.log` (arranque), `ASCV2/logs/servidor.log` (servidor web) y `log.txt` dentro de cada carpeta de vídeo.
 
 **Si ASCV2 no se abre:** mira la ventana de Terminal que abre «Abrir ASCV2»: el error aparece ahí mismo. Mientras esa ventana siga abierta, ASCV2 funciona en `http://127.0.0.1:7861`. Comando equivalente: `bash /Volumes/TU_DISCO/ASCV2/app/lanzador/ascv2.sh`.
 
 | Síntoma | Causa probable | Qué hacer |
 |---|---|---|
 | macOS no deja abrir `Instalar ASCV2.command` | Script sin firmar descargado de internet (Gatekeeper) | Clic derecho → Abrir. O *Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente*. |
+| El Paso 7 «Actualizar» no hace nada, se cierra o no ofrece «Actualizar» | Se abrió el instalador de una versión anterior (carpeta «… 2» en Descargas), Gatekeeper lo bloqueó o la instalación no estaba donde se buscaba | Borra las carpetas viejas de Descargas, ejecuta `bash ` + arrastrar `Instalar ASCV2.command` en Terminal y comprueba que dice «versión 2.0.1». Si pide *Elige tu disco*, elige la carpeta ASCV2. Si falla, el motivo está en pantalla y en `logs/instalacion.log`. |
 | «El disco está en formato exFAT» | exFAT no admite bien enlaces ni permisos | Copia tus datos, formatea el disco como **APFS** en *Utilidad de Discos* y reinstala. |
 | «Abrir ASCV2» tarda 1–2 min en arrancar | Primer uso en este Mac o el disco se montó con otro nombre: se recrea el entorno | Normal; ocurre una vez por ubicación. Requiere internet solo si falta algo en la caché. |
 | No arranca y aparece un aviso | Ver `logs/lanzador.log` | Si dice que falta `uv`, ejecuta de nuevo el instalador (no borra modelos). |

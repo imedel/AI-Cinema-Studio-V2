@@ -18,11 +18,51 @@ UV_SHA256="ed336d0ba49db8ef89b2b41fffa372ce63bd032f22a56f001c265891aec32829"
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # carpeta descomprimida del zip
 
+# Todo lo que sale en pantalla queda también en un registro (para poder diagnosticar un fallo).
+LOGTMP="${TMPDIR:-/tmp}/ascv2-instalacion.log"
+: >"$LOGTMP" 2>/dev/null || LOGTMP="/tmp/ascv2-instalacion.log"
+exec > >(/usr/bin/tee -ai "$LOGTMP") 2>&1
+ROOT=""
+
 say()   { printf "\n\033[1;35m▸ %s\033[0m\n" "$1"; }
 ok()    { printf "  \033[32m✓\033[0m %s\n" "$1"; }
 warn()  { printf "  \033[33m!\033[0m %s\n" "$1"; }
-die()   { printf "\n\033[31m✗ %s\033[0m\n" "$1"; osascript -e "display alert \"No se pudo instalar ASCV2\" message \"$1\" as critical" >/dev/null 2>&1 || true; exit 1; }
-ask_ok() { osascript -e "button returned of (display dialog \"$1\" buttons {\"Cancelar\", \"Continuar\"} default button \"Continuar\" with icon caution)" 2>/dev/null | grep -q Continuar; }
+guardar_registro() {
+  if [ -n "$ROOT" ] && [ -d "$ROOT/logs" ]; then
+    cp "$LOGTMP" "$ROOT/logs/instalacion.log" 2>/dev/null && echo "  Registro: $ROOT/logs/instalacion.log" && return
+  fi
+  echo "  Registro: $LOGTMP"
+}
+die() {
+  trap - ERR
+  printf "\n\033[31m✗ %s\033[0m\n" "$1"
+  guardar_registro
+  osascript -e "display alert \"No se pudo instalar ASCV2\" message \"$1\" as critical" >/dev/null 2>&1 || true
+  exit 1
+}
+# Cualquier orden que falle sin un mensaje propio se explica (antes el instalador se cerraba sin decir nada).
+trap 'die "Error inesperado en la línea $LINENO del instalador. Copia las líneas de arriba o el registro."' ERR
+# Ventanas de macOS con alternativa en la Terminal si osascript falla (permisos, sesión remota…).
+ask_ok() {
+  local r
+  r="$(osascript -e "button returned of (display dialog \"$1\" buttons {\"Cancelar\", \"Continuar\"} default button \"Continuar\" with icon caution)" 2>/dev/null)" || r="?"
+  [ "$r" = "Continuar" ] && return 0
+  [ "$r" = "Cancelar" ] && return 1
+  printf "%s\n¿Continuar? [s/N]: " "$1"; read -r r </dev/tty || r=""
+  case "$r" in s|S|si|sí|SI|Sí) return 0 ;; *) return 1 ;; esac
+}
+# Pide una carpeta: ventana de macOS o, si no se puede, escribiendo/arrastrando la ruta en la Terminal.
+pedir_carpeta() {
+  local d
+  d="$(osascript -e "POSIX path of (choose folder with prompt \"$1\" default location (POSIX file \"/Volumes\"))" 2>/dev/null)" && { echo "$d"; return 0; }
+  # «Cancelar» en la ventana devuelve error -128: no insistir.
+  osascript -e 'return 1' >/dev/null 2>&1 && return 1
+  printf "%s\nArrastra aquí la carpeta (o escribe su ruta) y pulsa Intro: " "$1" >&2
+  read -r d </dev/tty || return 1
+  d="${d%\"}"; d="${d#\"}"; d="${d%\'}"; d="${d#\'}"; d="${d% }"; d="${d//\\ / }"
+  [ -d "$d" ] || return 1
+  echo "$d"
+}
 
 clear || true
 cat <<'EOF'
@@ -31,6 +71,9 @@ cat <<'EOF'
  / __ |_\ \ / /__ | |/ / / /_    Imagen + texto → vídeo, en local
 /_/ |_/___/ \___/ |___/ /___/
 EOF
+
+NEW_VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$SRC/app/ascv2/__init__.py" 2>/dev/null || true)"
+echo "  Instalador de la versión ${NEW_VERSION:-?} · carpeta: $SRC"
 
 # 1. Equipo -------------------------------------------------------------------------
 say "Comprobando el Mac"
@@ -42,7 +85,6 @@ MACOS="$(sw_vers -productVersion)"; MAJOR="${MACOS%%.*}"
 ok "$(sysctl -n machdep.cpu.brand_string) · macOS $MACOS · $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
 
 # 2. Destino (o actualización de una instalación existente) ---------------------------
-NEW_VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$SRC/app/ascv2/__init__.py")"
 installed_version() { sed -n 's/^__version__ = "\(.*\)"/\1/p' "$1/app/ascv2/__init__.py" 2>/dev/null; }
 DEST=""
 UPDATING=0
@@ -51,24 +93,38 @@ if [ -n "${ASCV2_DESTINO:-}" ]; then
 else
   say "Buscando una instalación anterior de ASCV2"
   FOUND=""
-  for d in /Volumes/*/ASCV2 /Volumes/*/*/ASCV2; do
-    [ -f "$d/app/ascv2/__init__.py" ] && { FOUND="$d"; break; }
+  # 1) Un ASCV2 abierto ahora mismo dice dónde está instalado (también la versión 1).
+  for PORT in 7861 7862 7863 7864 7865; do
+    R="$(curl -s -m 2 "http://127.0.0.1:$PORT/api/status" 2>/dev/null | sed -n 's/.*"root": *"\([^"]*\)".*/\1/p' || true)"
+    if [ -n "$R" ] && [ -f "$R/app/ascv2/__init__.py" ]; then FOUND="$R"; break; fi
   done
+  # 2) Discos conectados y carpeta personal.
+  if [ -z "$FOUND" ]; then
+    for d in /Volumes/*/ASCV2 /Volumes/*/*/ASCV2 /Volumes/*/*/*/ASCV2 "$HOME"/ASCV2 "$HOME"/*/ASCV2; do
+      if [ -f "$d/app/ascv2/__init__.py" ]; then FOUND="$d"; break; fi
+    done
+  fi
   if [ -n "$FOUND" ]; then
     OLD_V="$(installed_version "$FOUND")"
-    ok "Encontrado ASCV2 $OLD_V en $FOUND"
-    BTN="$(osascript -e "button returned of (display dialog \"Se ha encontrado ASCV2 $OLD_V en:\n$FOUND\n\n¿Quieres actualizarlo a la versión $NEW_VERSION? Se conservan los modelos, tus vídeos y la configuración.\" buttons {\"Cancelar\", \"Instalar en otro sitio\", \"Actualizar\"} default button \"Actualizar\" with icon note)" 2>/dev/null || echo Cancelar)"
+    ok "Encontrado ASCV2 ${OLD_V:-?} en $FOUND"
+    BTN="$(osascript -e "button returned of (display dialog \"Se ha encontrado ASCV2 ${OLD_V:-?} en:\n$FOUND\n\n¿Quieres actualizarlo a la versión $NEW_VERSION? Se conservan los modelos, tus vídeos y la configuración.\" buttons {\"Cancelar\", \"Instalar en otro sitio\", \"Actualizar\"} default button \"Actualizar\" with icon note)" 2>/dev/null)" || BTN="?"
+    if [ "$BTN" = "?" ]; then   # sin ventana: preguntar en la Terminal
+      printf "Se ha encontrado ASCV2 %s en %s.\n¿Actualizarlo a la versión %s? [S/n]: " "${OLD_V:-?}" "$FOUND" "$NEW_VERSION"
+      read -r BTN </dev/tty || BTN=""
+      case "$BTN" in n|N|no|NO) BTN="Cancelar" ;; *) BTN="Actualizar" ;; esac
+    fi
     case "$BTN" in
       Actualizar) DEST="$FOUND" ;;
       "Instalar en otro sitio") DEST="" ;;
       *) die "Instalación cancelada." ;;
     esac
   else
-    ok "No hay ninguna instalación anterior en los discos conectados"
+    ok "No se ha encontrado ASCV2 en los discos conectados"
+    warn "Si ya lo tenías instalado, en la ventana siguiente elige la carpeta ASCV2 (o su disco) para actualizarlo."
   fi
   if [ -z "$DEST" ]; then
     say "Elige dónde instalar"
-    DEST="$(osascript -e 'POSIX path of (choose folder with prompt "Elige tu disco Thunderbolt (o una carpeta dentro de él). ASCV2 se instalará en una carpeta «ASCV2». Si eliges una carpeta ASCV2 existente, se actualizará." default location (POSIX file "/Volumes"))' 2>/dev/null)" || die "Instalación cancelada."
+    DEST="$(pedir_carpeta "Elige tu disco Thunderbolt (o una carpeta dentro de él). ASCV2 se instalará en una carpeta «ASCV2». Si eliges una carpeta ASCV2 existente, se actualizará.")" || die "Instalación cancelada."
   fi
 fi
 DEST="${DEST%/}"
@@ -107,20 +163,33 @@ if [ "$UPDATING" = 1 ]; then
       say "Cerrando ASCV2 (estaba abierto en el puerto $PORT)"
       curl -s -m 3 -X POST -H 'X-ASCV2: 1' -H 'Content-Type: application/json' -d '{}' \
         "http://127.0.0.1:$PORT/api/shutdown" >/dev/null 2>&1 || true
-      sleep 2
+      for i in 1 2 3 4 5 6 7 8 9 10; do
+        curl -s -m 1 "http://127.0.0.1:$PORT/api/ping" >/dev/null 2>&1 || break
+        sleep 1
+      done
       ok "ASCV2 cerrado"
     fi
   done
 fi
 say "Copiando ASCV2"
-mkdir -p "$ROOT"/{runtime/bin,envs,models,projects,logs,app}
-rsync -a --delete \
-  --exclude '.venv' --exclude '__pycache__' --exclude '.ascv2_dev' --exclude '.pytest_cache' \
-  --exclude 'assets/prueba.png' \
-  "$SRC/app/" "$ROOT/app/"
-mkdir -p "$ROOT/app/docs"
-rsync -a --delete "$SRC/docs/" "$ROOT/app/docs/"
-cp "$SRC/README.md" "$ROOT/app/README.md"
+mkdir -p "$ROOT"/{runtime/bin,envs,models,projects,logs,app} || die "No se pudo escribir en $ROOT (¿disco protegido o sin permiso?)."
+[ -f "$SRC/app/ascv2/__init__.py" ] || die "Falta la carpeta app junto al instalador: descomprime el zip completo y vuelve a abrir «Instalar ASCV2.command»."
+copiar_app() {
+  # rsync (u openrsync en macOS 15) y, si falla, copia con ditto en una carpeta nueva y la intercambia.
+  if rsync -a --delete \
+      --exclude '.venv' --exclude '__pycache__' --exclude '.ascv2_dev' --exclude '.pytest_cache' \
+      --exclude 'assets/prueba.png' "$SRC/app/" "$ROOT/app/" \
+     && mkdir -p "$ROOT/app/docs" && rsync -a --delete "$SRC/docs/" "$ROOT/app/docs/"; then
+    return 0
+  fi
+  warn "rsync no pudo copiar; se usa ditto"
+  rm -rf "$ROOT/app.nueva"
+  ditto "$SRC/app" "$ROOT/app.nueva" && ditto "$SRC/docs" "$ROOT/app.nueva/docs" || return 1
+  rm -rf "$ROOT/app.nueva/.venv" "$ROOT/app.nueva/.pytest_cache" "$ROOT/app.nueva/.ascv2_dev"
+  rm -rf "$ROOT/app.antigua" && mv "$ROOT/app" "$ROOT/app.antigua" && mv "$ROOT/app.nueva" "$ROOT/app" && rm -rf "$ROOT/app.antigua"
+}
+copiar_app || die "No se pudo copiar el programa en $ROOT/app."
+cp "$SRC/README.md" "$ROOT/app/README.md" || true
 xattr -dr com.apple.quarantine "$ROOT/app" 2>/dev/null || true
 chmod +x "$ROOT/app/lanzador/"*.sh "$ROOT/app/scripts/"*.sh 2>/dev/null || true
 ok "Código copiado en $ROOT/app"
@@ -208,3 +277,5 @@ else
   echo
   echo "  Mira la ventana de Terminal «ASCV2» que se ha abierto: muestra el error en pantalla."
 fi
+trap - ERR
+guardar_registro

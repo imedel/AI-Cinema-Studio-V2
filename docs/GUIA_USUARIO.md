@@ -131,10 +131,18 @@ motores por defecto.
 
 ## 7. Actualizar ASCV2 (sin desinstalar)
 
-1. Descarga el zip nuevo y descomprímelo.
-2. Abre **`Instalar ASCV2.command`** (clic derecho → Abrir la primera vez).
-3. El instalador encuentra tu ASCV2 en el disco externo y pregunta **«Actualizar»**. Si estaba abierto,
-   lo cierra.
-4. Se sustituye solo la aplicación (`app/`) y el lanzador. **Se conservan** modelos, entornos,
+1. En *Descargas*, borra (o renombra) las carpetas `AI-Cinema-Studio-V2…` de versiones anteriores.
+   Así no abrirás por error el instalador viejo (macOS llama «… 2» a la segunda descarga).
+2. Descarga el zip nuevo y descomprímelo: aparece `AI-Cinema-Studio-V2-2.0.1`.
+3. Abre Terminal, escribe `bash ` (con un espacio al final), **arrastra** `Instalar ASCV2.command` a
+   la ventana y pulsa Intro. Este camino no depende de Gatekeeper. (También vale doble clic →
+   *Privacidad y seguridad → Abrir igualmente*.)
+4. Comprueba que la primera línea dice **«Instalador de la versión 2.0.1»**.
+5. El instalador encuentra tu ASCV2 (si está abierto se lo pregunta a él; si no, lo busca en los
+   discos) y pregunta **«Actualizar»**. Si en su lugar pide *Elige tu disco*, elige la carpeta
+   **ASCV2** o el disco que la contiene. Si los diálogos no aparecen, pregunta en la propia Terminal.
+6. Se sustituye solo la aplicación (`app/`) y el lanzador. **Se conservan** modelos, entornos,
    proyectos, configuración y token. Los entornos que cambiaron se reinstalan solos (1–2 min) en el
-   siguiente arranque o uso. El registro queda en `logs/actualizaciones.log`.
+   siguiente arranque o uso. El registro queda en `logs/actualizaciones.log`; todo lo que muestra el
+   instalador, en `logs/instalacion.log` (o en `$TMPDIR/ascv2-instalacion.log` si falló antes de
+   encontrar la carpeta).

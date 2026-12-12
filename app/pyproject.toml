@@ -1,6 +1,6 @@
 [project]
 name = "ascv2"
-version = "2.0.0"
+version = "2.0.1"
 description = "AI Studio Cinema V2 — animar una imagen a partir de un texto (Image-to-Video) en local, en Apple Silicon"
 requires-python = ">=3.12,<3.13"
 license = { text = "MIT" }
