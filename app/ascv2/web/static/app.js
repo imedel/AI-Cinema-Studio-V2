@@ -371,9 +371,9 @@ function settingsHtml(ss, cat) {
     <details id="adv" ${ss.advOpen ? "open" : ""}><summary>Opciones avanzadas <span class="faint small">— todas tienen un valor recomendado; si no las tocas, se usa ese</span></summary>
       <div class="adv stack">
         <div class="opt"><label>Semilla (el «azar» de la generación)</label>
-          <div class="row"><label class="check" style="margin:0"><input type="radio" name="seedmode" value="random" ${ss.seedMode !== "fixed" ? "checked" : ""}> Aleatoria</label>
-            <label class="check" style="margin:0"><input type="radio" name="seedmode" value="fixed" ${ss.seedMode === "fixed" ? "checked" : ""}> Fija:</label>
-            <input type="number" id="seed" min="0" max="2147483647" style="max-width:160px" value="${esc(ss.seed ?? st.config.fixed_seed ?? 42)}" ${ss.seedMode === "fixed" ? "" : "disabled"}></div>
+          <div class="row"><label class="check" style="margin:0"><input type="radio" name="seedmode" value="random" ${seedModeOf(ss) !== "fixed" ? "checked" : ""}> Aleatoria</label>
+            <label class="check" style="margin:0"><input type="radio" name="seedmode" value="fixed" ${seedModeOf(ss) === "fixed" ? "checked" : ""}> Fija:</label>
+            <input type="number" id="seed" min="0" max="2147483647" style="max-width:160px" value="${esc(ss.seed ?? st.config.fixed_seed ?? 42)}" ${seedModeOf(ss) === "fixed" ? "" : "disabled"}></div>
           <p class="help">Con la misma foto, el mismo texto, los mismos ajustes y la <b>misma semilla</b> sale el mismo vídeo. Aleatoria = cada vídeo distinto. Fíjala cuando un movimiento te guste y quieras repetirlo en calidad Final.</p></div>
         <div class="opt"><label for="res">Resolución</label><select id="res">${resOpts}</select>
           <p class="help">El área en píxeles; el ancho y el alto se calculan para la proporción elegida (y el múltiplo de ${e.res_multiple} que exige el modelo). Más resolución = más detalle, más tiempo y más memoria.</p></div>
@@ -425,8 +425,13 @@ function wireSettings(ss, rerender) {
   $("#lowram")?.addEventListener("change", () => { ss.lowRam = $("#lowram").checked; });
   $("#neg").oninput = () => (ss.neg = $("#neg").value);
   $("#negsug").onclick = () => { $("#neg").value = NEG_SUGGEST; ss.neg = NEG_SUGGEST; };
-  $("#resetadv").onclick = () => { Object.assign(ss, { seedMode: "random", resolution: null, steps: null, guide: null, fit: "auto", mode: "", lowRam: true, neg: "" }); rerender(); toast("Valores recomendados restablecidos", "ok"); };
+  $("#resetadv").onclick = () => { Object.assign(ss, { seedMode: null, resolution: null, steps: null, guide: null, fit: "auto", mode: "", lowRam: true, neg: "" }); rerender(); toast("Valores recomendados restablecidos", "ok"); };
   estimate(ss);
+}
+
+// Semilla por defecto: la política global (Ayuda → semilla fija/aleatoria) hasta que el usuario elija.
+function seedModeOf(ss) {
+  return ss.seedMode || (S.status.config.seed_policy === "fixed" ? "fixed" : "random");
 }
 
 function settingsBody(ss) {
@@ -435,11 +440,12 @@ function settingsBody(ss) {
   const body = {
     upload: ss.upload, prompt: ss.prompt || "", preset: ss.preset, engine: ss.flf ? "ltx" : ss.engine,
     aspect: ss.aspect || "auto", resolution: ss.resolution || null, fit_mode: ss.fit || "auto",
-    frames: lim && e.presets ? framesFor(ss, e, lim) : null, exports: ss.exports || [],
-    seed: ss.seedMode === "fixed" ? ss.seed ?? S.status.config.fixed_seed : null,
+    frames: lim && e.presets ? framesFor(ss, e, lim) : null, exports: ss.exports || S.status.config.default_exports || [],
+    // -1 = aleatoria explícita (null dejaría que la política global «semilla fija» la sustituyera)
+    seed: seedModeOf(ss) === "fixed" ? ss.seed ?? S.status.config.fixed_seed : -1,
     steps: ss.steps ?? null, guide_scale: ss.guide ?? null, negative_prompt: ss.neg || null,
     mode: ek === "ltx" ? ss.mode || null : null, low_ram: ek === "ltx" ? ss.lowRam !== false : null,
-    enhance: !!ss.enhance,
+    enhance: !!(ss.enhance ?? S.status.config.prompt_enhance),
   };
   if (ss.flf) Object.assign(body, { workflow: "flf", end_upload: ss.endUpload, end_strength: ss.endStrength || 1.0 });
   return body;
@@ -613,7 +619,9 @@ async function renderFlf() {
 async function drawOut(ss) {
   const out = $("#out"); if (!out) return;
   if (!ss.task) {
-    const active = (await api("/api/tasks?kind=generate")).find((t) => ["queued", "running"].includes(t.state));
+    // Solo las tareas de esta pestaña (Estudio = i2v, Fotograma a fotograma = flf)
+    const wf = ss.flf ? "flf" : "i2v";
+    const active = (await api("/api/tasks?kind=generate")).find((t) => ["queued", "running"].includes(t.state) && ((t.meta || {}).workflow || "i2v") === wf);
     if (active) ss.task = active.id;
   }
   if (ss.task) {

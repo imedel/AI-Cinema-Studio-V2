@@ -34,6 +34,7 @@ class Task:
     created_at: float = field(default_factory=time.time)
     started_at: float | None = None
     finished_at: float | None = None
+    meta: dict = field(default_factory=dict)  # datos fijos de la tarea (p. ej. workflow i2v/flf)
     cancel: threading.Event = field(default_factory=threading.Event)
     log: collections.deque = field(default_factory=lambda: collections.deque(maxlen=500))
     # El hilo de trabajo escribe y el servidor lee a la vez: todo acceso pasa por este cerrojo.
@@ -65,6 +66,7 @@ class Task:
     def _as_dict_unlocked(self, with_log: int) -> dict:
         return {
             "id": self.id, "kind": self.kind, "title": self.title, "lane": self.lane, "state": self.state,
+            "meta": self.meta,
             "progress": self.progress, "message": self.message, "error": self.error,
             "result": self.result if self.state == "done" else None,
             "created_at": self.created_at, "started_at": self.started_at, "finished_at": self.finished_at,
@@ -81,10 +83,10 @@ class TaskManager:
         for lane, q in self._queues.items():
             threading.Thread(target=self._worker, args=(q,), name=f"ascv2-{lane}", daemon=True).start()
 
-    def submit(self, kind: str, title: str, fn: TaskFn, lane: str = "gpu") -> Task:
+    def submit(self, kind: str, title: str, fn: TaskFn, lane: str = "gpu", meta: dict | None = None) -> Task:
         with self._lock:
             tid = f"{kind}-{next(self._ids)}-{int(time.time())}"
-            t = Task(id=tid, kind=kind, title=title, lane=lane, fn=fn)
+            t = Task(id=tid, kind=kind, title=title, lane=lane, fn=fn, meta=dict(meta or {}))
             self._tasks[tid] = t
         self._queues[lane].put(t)
         return t

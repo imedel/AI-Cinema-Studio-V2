@@ -14,7 +14,9 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import math
 import shutil
+import signal
 import socket
 import threading
 import time
@@ -273,7 +275,7 @@ async def reveal(request: Request):
 def shutdown():
     def _bye():
         time.sleep(0.5)
-        _remove_run_files(_RUN_FILES)
+        _stop_everything()
         os._exit(0)
 
     threading.Thread(target=_bye, daemon=True).start()
@@ -502,9 +504,12 @@ def _params_from_body(b: dict, require_prompt: bool = True) -> GenParams:
         if v in ("", None):
             return None
         try:
-            return f(v)
-        except (TypeError, ValueError) as e:
+            n = f(v)
+        except (TypeError, ValueError, OverflowError) as e:
             raise HTTPException(400, f"Valor no válido: {v}") from e
+        if not math.isfinite(n):
+            raise HTTPException(400, f"Valor no válido: {v}")
+        return n
 
     guide = b.get("guide_scale")
     if guide not in ("", None) and not isinstance(guide, (int, float)):
@@ -580,7 +585,7 @@ async def api_generate(request: Request):
 
     label = "Fotograma a fotograma" if p.workflow == "flf" else name
     title = f"{label}: {p.prompt[:50]}"
-    return _task_view(manager().submit("generate", title, run, lane="gpu"))
+    return _task_view(manager().submit("generate", title, run, lane="gpu", meta={"workflow": p.workflow}))
 
 
 def _vlm_image(path: Path | None) -> str | None:
@@ -631,10 +636,10 @@ async def api_export(request: Request):
         raise HTTPException(404, "No encontrado")
     ids = b.get("formats") or []
     known = {e["id"] for e in controls.formats()["exports"]}
-    if not ids or not isinstance(ids, list) or any(x not in known for x in ids):
+    if not ids or not isinstance(ids, list) or any(not isinstance(x, str) or x not in known for x in ids):
         raise HTTPException(400, "Elige al menos un formato válido")
     aspect = b.get("aspect")
-    if aspect is not None and aspect not in controls.aspects():
+    if aspect is not None and (not isinstance(aspect, str) or aspect not in controls.aspects()):
         raise HTTPException(400, "Proporción desconocida")
     from ascv2 import export
 
@@ -708,7 +713,9 @@ async def project_regenerate(request: Request):
     def run(task: Task):
         return regenerate(trace, lambda d: task.update(**d), task.cancel)
 
-    return _task_view(manager().submit("generate", f"Regenerar {b.get('job')}", run, lane="gpu"))
+    wf = ((config.read_json(trace) or {}).get("params") or {}).get("workflow") or "i2v"
+    return _task_view(manager().submit("generate", f"Regenerar {b.get('job')}", run, lane="gpu",
+                                       meta={"workflow": wf}))
 
 
 @app.post("/api/projects/lastframe")
@@ -892,16 +899,46 @@ def serve(port: int | None = None, open_browser: bool = True) -> None:
         setup_steps.ensure_ffmpeg(log=lambda _m: None)
     except Exception as exc:  # noqa: BLE001 - no impide arrancar la interfaz
         print(f"Aviso: no se pudo preparar ffmpeg ({exc})")
+    try:
+        from ascv2 import enhance
+
+        enhance.warm_up_env()
+    except Exception:  # noqa: BLE001
+        pass
     url = f"http://127.0.0.1:{port}/"
     print(f"ASCV2 {__version__} en {url}  (Ctrl+C para cerrar)")
     if open_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     # El lanzador (ascv2.sh estado/cerrar, «Abrir ASCV2.command») lee estos ficheros.
     _RUN_FILES[:] = _write_run_files(paths.runtime, port)
+    # Cerrar la ventana de Terminal envía SIGHUP: hay que parar también los motores, que corren en
+    # su propia sesión y si no seguirían ocupando la GPU y el disco (uvicorn ya gestiona SIGINT/SIGTERM).
+    def _on_hup(_sig, _frm):
+        _stop_everything()
+        os._exit(0)
+
+    try:
+        signal.signal(signal.SIGHUP, _on_hup)
+    except (ValueError, AttributeError):  # fuera del hilo principal (pruebas) o sin SIGHUP
+        pass
     try:
         uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning", access_log=False)
     finally:
-        _remove_run_files(_RUN_FILES)
+        _stop_everything()
+
+
+def _stop_everything() -> None:
+    """Cancela las tareas, detiene los motores en marcha y borra los ficheros de estado."""
+    try:
+        for t in manager().list():
+            if t.state in ("queued", "running"):
+                t.cancel.set()
+        from ascv2.runner import kill_all_engines
+
+        kill_all_engines()
+    except Exception:  # noqa: BLE001 - cerrar siempre
+        pass
+    _remove_run_files(_RUN_FILES)
 
 
 _RUN_FILES: list[Path] = []

@@ -6,7 +6,7 @@
 - «Abrir ASCV2» es ahora `Abrir ASCV2.command`: abre Terminal y arranca ASCV2 en primer plano (el
   camino que funcionaba con «Diagnóstico ASCV2»). El applet AppleScript de 1.0.1 no arrancaba en
   algunos Mac y no aparecía en *Privacidad y seguridad*. Al actualizar se borran los lanzadores antiguos.
-- Con ASCV2 ya abierto, el lanzador solo abre el navegador (código 10) y su ventana se cierra sola.
+- Con ASCV2 ya abierto, el lanzador solo abre el navegador (código 10) y su ventana termina sola.
 - `estado` usa `ps -ww`: con rutas largas la detección de «arrancando» fallaba.
 
 **Actualización sin desinstalar**
@@ -38,6 +38,19 @@
   Si falta LTX, la pestaña ofrece descargar LTX-2.3 int4 (≈29 GB, sin cuenta) o LTX-2.5 q8.
 - «Usar como fotograma 1» desde cualquier vídeo; CLI `ascv2 animate --flf`.
 - Traza: `workflow`, `end_strength`, `aspect`, `duration_s`, `memory_risk`, `exports`.
+
+**Correcciones de la revisión de código (subagente)**
+- Cerrar la ventana de Terminal (SIGHUP), «Cerrar ASCV2» o actualizar detienen también el motor en
+  marcha (corre en su propia sesión y antes podía seguir ocupando la GPU y el disco).
+- En modo Terminal los registros `logs/lanzador.log` y `logs/servidor.log` se siguen escribiendo (`tee`).
+- «Aleatoria» en la semilla ya no la sustituye la política global de semilla fija; la opción inicial
+  sigue esa política. La casilla «Mejorar el texto» y los formatos por defecto se envían como se ven.
+- Estudio y Fotograma a fotograma ya no muestran las tareas de la otra pestaña.
+- `video.json` se actualiza bajo un único cerrojo; exportar un vídeo borrado no recrea la carpeta.
+- Entradas malformadas (guía «abc», duración infinita, formatos no textuales) → error 400 claro.
+- Audio de las exportaciones con alternativa (libopus → libvorbis → sin sonido) según el ffmpeg.
+- El entorno de mejora se reinstala una sola vez (cerrojo) y en segundo plano al arrancar tras actualizar.
+- El lanzador distingue «ya abierto» (10) de «ya se está iniciando» (11).
 
 
 ## 1.0.1 · Corrección del arranque (2026-12-11)

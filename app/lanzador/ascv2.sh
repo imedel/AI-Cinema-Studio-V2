@@ -82,6 +82,10 @@ EN_TERMINAL=0
 [ -t 1 ] && EN_TERMINAL=1
 if [ "$EN_TERMINAL" = 0 ]; then
   exec >>"$LOG" 2>&1
+else
+  # En la ventana de Terminal: se ve en pantalla Y queda en el registro (tee -i ignora Ctrl+C,
+  # así se registran también los mensajes de cierre).
+  exec > >(/usr/bin/tee -ai "$LOG") 2>&1
 fi
 echo "=== $(date '+%Y-%m-%d %H:%M:%S') · ASCV2 desde $ROOT (macOS $(sw_vers -productVersion 2>/dev/null || echo ?), $(uname -m))"
 
@@ -104,7 +108,7 @@ case "$(estado)" in
   arrancando)
     echo "ASCV2 ya se está iniciando en otra ventana; el navegador se abrirá solo."
     notify "ASCV2 se está iniciando; el navegador se abrirá solo."
-    exit 10 ;;
+    exit 11 ;;   # 11 = ya se estaba iniciando
 esac
 
 echo $$ >"$LANZ_PID"
@@ -139,11 +143,12 @@ if [ "$EN_TERMINAL" = 1 ]; then
   echo "IMPORTANTE: deja esta ventana abierta mientras uses ASCV2 (puedes minimizarla con ⌘M)."
   echo "Para cerrar ASCV2: en la web, Ayuda → «Cerrar ASCV2», o pulsa Ctrl+C aquí."
   echo
-  "$CORE_PY" -m ascv2 serve
+  PYTHONUNBUFFERED=1 "$CORE_PY" -m ascv2 serve 2>&1 | /usr/bin/tee -ai "$ROOT/logs/servidor.log"
+  CODE=${PIPESTATUS[0]}
 else
   "$CORE_PY" -m ascv2 serve >>"$ROOT/logs/servidor.log" 2>&1 </dev/null
+  CODE=$?
 fi
-CODE=$?
 rm -f "$SERV_PID" "$SERV_PORT"
 echo "Servidor terminado (código $CODE)."
 case "$CODE" in

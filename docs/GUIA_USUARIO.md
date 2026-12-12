@@ -11,10 +11,11 @@ Esta guía no requiere usar la terminal. Para la referencia técnica ver [ARQUIT
   (1–2 min) recreando el entorno desde `uv.lock`; no se vuelven a descargar modelos.
 - **Deja abierta la ventana de Terminal** mientras uses ASCV2 (puedes minimizarla con ⌘M). Si cierras
   la pestaña del navegador, doble clic otra vez en «Abrir ASCV2»: como ya está abierto, solo abre el
-  navegador y esa segunda ventana se cierra sola.
+  navegador y esa segunda ventana termina sola (con los ajustes normales de Terminal se cierra; si no, ciérrala).
 - **Cerrar:** *Ayuda → Cerrar ASCV2* en la web, Ctrl+C en la ventana de Terminal o cerrar esa ventana.
   Después **expulsa el disco** antes de desconectarlo.
-- **¿No arranca?** El error aparece en la propia ventana de Terminal (y en `logs/lanzador.log`).
+- **¿No arranca?** El error aparece en la propia ventana de Terminal y queda guardado en
+  `logs/lanzador.log` y `logs/servidor.log`.
 - **¿Por qué Terminal?** En la versión 1.0.1 el lanzador era una mini-app de AppleScript que en algunos
   Mac no llegaba a arrancar el servidor y no aparecía en *Privacidad y seguridad* para autorizarla.
   Terminal ya tiene permiso para leer el disco externo, así que desde 2.0 el lanzador usa ese camino

@@ -7,6 +7,7 @@ pasos, resolución, tiempo y pico de memoria (apartado 5 del plan), de forma que
 
 from __future__ import annotations
 
+import math
 import os
 import random
 import re
@@ -94,6 +95,8 @@ def resolved_settings(p: GenParams, engine_name: str) -> dict:
         w, h = controls.aspect_size(p.aspect, iw, ih, area["width"], area["height"], mult)
     fps = int(spec.get("fps", 24))
     if p.duration_s is not None:
+        if not math.isfinite(float(p.duration_s)) or float(p.duration_s) <= 0:
+            raise GenerationError(f"Duración no válida: {p.duration_s}")
         frames = controls.clamp_frames(engine_name, controls.frames_for_seconds(float(p.duration_s), fps,
                                                                                spec["frame_rule"]), p.workflow)
     elif p.frames and p.prompt_is_final:
@@ -269,6 +272,8 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         proc = subprocess.Popen(full_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 env=env, cwd=str(job), start_new_session=True, bufsize=1,
                                 encoding="utf-8", errors="replace")
+        with _LIVE_LOCK:
+            _LIVE.add(proc)
         killer = threading.Thread(target=_watch_cancel, args=(proc, cancel), daemon=True)
         killer.start()
         assert proc.stdout is not None
@@ -293,6 +298,8 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         finally:
             if proc.poll() is None:
                 _kill(proc)
+            with _LIVE_LOCK:
+                _LIVE.discard(proc)
             mem = mon.stop()
     t_gen_end = time.time()
 
@@ -386,9 +393,8 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
                 exporter.export_video(job, eid, st["aspect"])
             except Exception as e:  # noqa: BLE001
                 emit({"phase": "export", "log": f"No se pudo exportar {eid}: {e}"})
-                t = config.read_json(job / "video.json") or trace
-                t.setdefault("export_errors", []).append({"id": eid, "error": str(e)[:300]})
-                config.write_json_atomic(job / "video.json", t)
+                err = {"id": eid, "error": str(e)[:300]}
+                exporter.update_trace(job, lambda t, err=err: t.setdefault("export_errors", []).append(err))
         trace = config.read_json(job / "video.json") or trace
     emit({"phase": "done", "message": "Vídeo listo", "job_dir": str(job), "trace": trace})
     return trace
@@ -440,6 +446,21 @@ def _diagnose(tail: str) -> str:
     if "modulenotfounderror" in low:
         return "El entorno del motor está incompleto: el gestor lo reparará al reintentar."
     return ""
+
+
+# Procesos de motor vivos (cada uno en su propia sesión): hay que pararlos explícitamente al cerrar
+# ASCV2, porque la señal SIGHUP de cerrar la ventana de Terminal no les llega.
+_LIVE: set[subprocess.Popen] = set()
+_LIVE_LOCK = threading.Lock()
+
+
+def kill_all_engines() -> int:
+    """Detiene todos los motores en marcha (al cerrar ASCV2 o al actualizar). Devuelve cuántos."""
+    with _LIVE_LOCK:
+        procs = [p for p in _LIVE if p.poll() is None]
+    for proc in procs:
+        _kill(proc)
+    return len(procs)
 
 
 def _kill(proc: subprocess.Popen) -> None:

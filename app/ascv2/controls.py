@@ -146,7 +146,10 @@ def validate_steps(engine_name: str, steps: int | None, mode: str | None = None)
         return None  # el motor fija los pasos (FastWan, LTX destilado)
     if ctr.get("modes") and mode not in ctr["modes"]:
         return None
-    s = int(steps)
+    try:
+        s = int(steps)
+    except (TypeError, ValueError, OverflowError) as e:
+        raise ParamError(f"Pasos no válidos: {steps}") from e
     if not ctr["min"] <= s <= ctr["max"]:
         raise ParamError(f"Pasos fuera de rango: {s} (este motor admite de {ctr['min']} a {ctr['max']}).")
     return s
@@ -158,8 +161,13 @@ def validate_guide(engine_name: str, guide: Any) -> float | str | None:
     ctr = (manifest.engine(engine_name).get("controls") or {}).get("guide_scale")
     if not ctr:
         return None
-    parts = [float(x) for x in str(guide).split(",")]
+    try:
+        parts = [float(x) for x in str(guide).split(",")]
+    except ValueError as e:
+        raise ParamError(f"Guía no válida: {guide}") from e
     for g in parts:
+        if not math.isfinite(g):
+            raise ParamError(f"Guía no válida: {guide}")
         if not ctr["min"] <= g <= ctr["max"]:
             raise ParamError(f"Guía fuera de rango: {g} (de {ctr['min']} a {ctr['max']}).")
     if ctr.get("dual"):

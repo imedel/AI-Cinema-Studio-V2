@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import threading
 from pathlib import Path
 
 from ascv2 import manifest
@@ -155,12 +156,32 @@ def _clean(text: str) -> str:
     return " ".join(x.strip() for x in text.splitlines() if x.strip()).strip().strip('"').strip()
 
 
+_ENV_LOCK = threading.Lock()
+
+
 def _ensure_env() -> None:
-    """2.0 añadió mlx-vlm al entorno «enhance»: tras actualizar se reinstala solo desde su uv.lock."""
+    """2.0 añadió mlx-vlm al entorno «enhance»: tras actualizar se reinstala solo desde su uv.lock.
+    El cerrojo evita dos «uv sync» a la vez sobre el mismo entorno (petición web + cola de la GPU)."""
     from ascv2 import envs
 
-    if not envs.is_ready("enhance"):
-        envs.sync("enhance", log=lambda _m: None)
+    with _ENV_LOCK:
+        if not envs.is_ready("enhance"):
+            envs.sync("enhance", log=lambda _m: None)
+
+
+def warm_up_env() -> None:
+    """Tras una actualización, pone al día el entorno de mejora en segundo plano al arrancar, para que
+    el primer «✨ Mejorar» no espere a la reinstalación. Solo si hay algún modelo de mejora instalado."""
+    if not (vlm_available() or llm_available()):
+        return
+
+    def _go():
+        try:
+            _ensure_env()
+        except Exception:  # noqa: BLE001 - se reintentará en el primer uso
+            pass
+
+    threading.Thread(target=_go, name="ascv2-enhance-env", daemon=True).start()
 
 
 def _run(cmd: list[str], text: str, timeout: int) -> str:

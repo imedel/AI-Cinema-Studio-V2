@@ -137,8 +137,8 @@ def _audio_args(audio_codec: str | None) -> list[str]:
         return ["-an"]
     if audio_codec == "aac":
         return ["-c:a", "aac", "-b:a", "192k"]
-    if audio_codec == "libopus":
-        return ["-c:a", "libopus", "-b:a", "160k"]
+    if audio_codec in ("libopus", "libvorbis"):
+        return ["-c:a", audio_codec, "-b:a", "160k"]
     return ["-c:a", audio_codec]
 
 
@@ -173,10 +173,24 @@ def build_command(src: Path, dst: Path, export_id: str, src_info: dict, aspect: 
     if enc is None:
         raise ExportError(f"Este ffmpeg no puede crear {codec['label']} (faltan los codificadores "
                           f"{', '.join(codec['encoders'])}).")
-    has_audio = bool(src_info.get("has_audio"))
-    cmd = base + ["-map", "0:v:0"] + (["-map", "0:a:0"] if has_audio else []) + ["-vf", scale] + \
-        _video_args(enc, w, h, fps) + _audio_args(codec.get("audio") if has_audio else None) + [str(dst)]
-    return cmd, {"encoder": enc, "width": w, "height": h, "fps": fps}
+    audio = pick_audio_encoder(entry["codec"]) if src_info.get("has_audio") else None
+    cmd = base + ["-map", "0:v:0"] + (["-map", "0:a:0"] if audio else []) + ["-vf", scale] + \
+        _video_args(enc, w, h, fps) + _audio_args(audio) + [str(dst)]
+    return cmd, {"encoder": enc, "audio_encoder": audio, "width": w, "height": h, "fps": fps}
+
+
+# Alternativas de audio por si el ffmpeg incluido no trae el codificador preferido (p. ej. libopus).
+_AUDIO_FALLBACKS = {"libopus": ["libopus", "libvorbis"], "aac": ["aac", "aac_at"],
+                    "pcm_s16le": ["pcm_s16le"]}
+
+
+def pick_audio_encoder(codec: str) -> str | None:
+    """Codificador de audio disponible para el formato; None = el vídeo se exporta sin sonido."""
+    want = formats()["codecs"][codec].get("audio")
+    if not want:
+        return None
+    have = available_encoders()
+    return next((a for a in _AUDIO_FALLBACKS.get(want, [want]) if a in have), None)
 
 
 def export_video(job_dir: Path, export_id: str, aspect: str | None = None) -> dict:
@@ -209,10 +223,25 @@ def export_video(job_dir: Path, export_id: str, aspect: str | None = None) -> di
            "sha256": sha256_of(dst), "seconds": round(time.time() - t0, 2), "created_at": monitor.now_iso(),
            "command": [Path(cmd[0]).name, *cmd[1:-1], dst.name]}
     rec["command"] = [a.replace(str(job_dir) + "/", "") for a in rec["command"]]
-    with _LOCK:  # varias exportaciones del mismo vídeo pueden acabar a la vez
-        trace = config.read_json(trace_path) or trace
-        exports = [e for e in trace.get("exports", []) if e.get("id") != export_id]
-        exports.append(rec)
-        trace["exports"] = exports
-        config.write_json_atomic(trace_path, trace)
+    def _add(t: dict) -> None:
+        t["exports"] = [e for e in t.get("exports", []) if e.get("id") != export_id] + [rec]
+
+    if not update_trace(job_dir, _add):
+        dst.unlink(missing_ok=True)
+        raise ExportError("El vídeo se ha borrado mientras se exportaba")
     return rec
+
+
+def update_trace(job_dir: Path, fn) -> bool:
+    """Modifica video.json bajo el cerrojo común. No hace nada (False) si el vídeo se ha borrado:
+    así no se recrea una carpeta fantasma con solo video.json."""
+    trace_path = Path(job_dir) / "video.json"
+    with _LOCK:  # generar, exportar desde Proyectos y anotar errores pueden coincidir
+        if not trace_path.exists():
+            return False
+        trace = config.read_json(trace_path)
+        if not trace:
+            return False
+        fn(trace)
+        config.write_json_atomic(trace_path, trace)
+    return True

@@ -281,3 +281,63 @@ def test_enhance_vlm_script_limpia_salida():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mod.clean("<think>hm</think>\n**Prompt:** A woman\nsmiles.") == "A woman smiles."
+
+
+# --- correcciones de la revisión de código -------------------------------------------------
+
+def test_entradas_malformadas_dan_400(client, tmp_path):
+    up = _upload(client, make_image(tmp_path / "f.png"))
+    r = client.post("/api/estimate", headers=H, json={"upload": up, "engine": "wan5b", "guide_scale": "abc"})
+    assert r.status_code == 400 and "Guía" in r.json()["detail"]
+    r = client.post("/api/estimate", headers=H, json={"upload": up, "engine": "demo", "duration_s": "inf"})
+    assert r.status_code == 400
+    r = client.post("/api/estimate", headers=H, json={"upload": up, "engine": "demo", "steps": "muchos"})
+    assert r.status_code == 400
+
+
+def test_semilla_aleatoria_explicita_y_tareas_por_pestana(client, tmp_path):
+    from ascv2 import config, export
+
+    config.update({"seed_policy": "fixed", "fixed_seed": 4242})
+    up = _upload(client, make_image(tmp_path / "f.png"))
+    r = client.post("/api/generate", headers=H, json={"upload": up, "prompt": "olas", "engine": "demo",
+                                                       "seed": -1, "frames": 73})
+    assert r.status_code == 200, r.text
+    assert r.json()["meta"] == {"workflow": "i2v"}
+    t = _wait(client, r.json()["id"])
+    assert t["state"] == "done", t
+    assert t["result"]["params"]["seed"] != 4242  # «Aleatoria» gana a la política global
+    job = client.get("/api/projects").json()[0]["job"]
+    bad = client.post("/api/export", headers=H, json={"job": job, "formats": [1]})
+    assert bad.status_code == 400
+    # Si el vídeo se borra mientras se exporta no se recrea una carpeta fantasma
+    gone = tmp_path / "borrado"
+    assert export.update_trace(gone, lambda tr: tr.update(x=1)) is False
+    assert not gone.exists()
+
+
+def test_cerrar_detiene_motores_en_marcha():
+    import subprocess
+
+    from ascv2 import runner
+
+    proc = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    with runner._LIVE_LOCK:
+        runner._LIVE.add(proc)
+    try:
+        assert runner.kill_all_engines() == 1
+        assert proc.wait(timeout=15) is not None
+    finally:
+        with runner._LIVE_LOCK:
+            runner._LIVE.discard(proc)
+
+
+def test_audio_con_alternativa(monkeypatch):
+    from ascv2 import export
+
+    monkeypatch.setattr(export, "available_encoders", lambda: frozenset({"libvpx-vp9", "libvorbis", "aac"}))
+    assert export.pick_audio_encoder("vp9") == "libvorbis"
+    assert export.pick_audio_encoder("h264") == "aac"
+    monkeypatch.setattr(export, "available_encoders", lambda: frozenset({"libvpx-vp9"}))
+    assert export.pick_audio_encoder("vp9") is None  # se exporta sin sonido en vez de fallar
+    assert export.pick_audio_encoder("gif") is None
