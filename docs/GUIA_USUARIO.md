@@ -131,6 +131,13 @@ motores por defecto.
 
 ## 7. Actualizar ASCV2 (sin desinstalar)
 
+**Desde 2.1, lo más sencillo:** *Ajustes → Actualizar ASCV2 → Elegir el ZIP…* (sin descomprimirlo) →
+*Instalar*. ASCV2 comprueba el ZIP, se cierra, se actualiza y se vuelve a abrir. Si ya tienes la misma
+versión, el instalador no vuelve a pedir que actualices: ofrece abrir ASCV2. Para abrirlo usa siempre el
+icono **ASCV2** (Dock, Launchpad o Aplicaciones).
+
+Con el instalador (método clásico):
+
 1. En *Descargas*, borra (o renombra) las carpetas `AI-Cinema-Studio-V2…` de versiones anteriores.
    Así no abrirás por error el instalador viejo (macOS llama «… 2» a la segunda descarga).
 2. Descarga el zip nuevo y descomprímelo: aparece `AI-Cinema-Studio-V2-2.0.1`.
@@ -146,3 +153,22 @@ motores por defecto.
    siguiente arranque o uso. El registro queda en `logs/actualizaciones.log`; todo lo que muestra el
    instalador, en `logs/instalacion.log` (o en `$TMPDIR/ascv2-instalacion.log` si falló antes de
    encontrar la carpeta).
+
+## 8. Novedades de la 2.1
+
+La ayuda completa, por herramientas y con capturas, está dentro de la app (pestaña **Ayuda**) y en
+`app/help/`. Resumen:
+
+- **Skills por motor.** Al mejorar el texto se usa la skill del motor elegido (`app/skills/<motor>/SKILL.md`):
+  longitud, número de acciones según la duración, política de cámara y ejemplos. «Ver skill» la muestra.
+- **5 · Audio y subtítulos** (Estudio): narración con una voz guardada o audio propio; *Sustituir* o
+  *Mezclar*; *Alargar vídeo* o *Recortar audio*; volumen (normalizado a −16 LUFS). Subtítulos
+  automáticos (Whisper) o escritos, grabados en la imagen o como pista, más el `.srt`. Se crea
+  `video_final.mp4` y se conserva el vídeo original del motor.
+- **Cola.** «＋ Añadir a la cola» encadena proyectos; en la pestaña *Cola* se reordenan o cancelan. Entre
+  un vídeo y el siguiente ASCV2 **libera la memoria** y espera a la presión verde.
+- **Dónde guardar.** *Ajustes → Dónde se guardan los proyectos* (predeterminada o mi carpeta) y, por
+  proyecto, «Guardar este proyecto en».
+- **Voces.** Clona tu voz (8–15 s, con permiso), usa una de las 8 predefinidas (español de España e
+  inglés, femeninas y masculinas) o diseña una nueva; quedan guardadas en `ASCV2/voces/`.
+

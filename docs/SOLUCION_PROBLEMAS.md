@@ -29,3 +29,11 @@ Registros: `ASCV2/logs/instalacion.log` (instalador), `ASCV2/logs/lanzador.log` 
 | Regenerar no sale idéntico bit a bit | No determinismo de la GPU (orden de sumas en Metal) | Es esperable; la comparación muestra PSNR y diferencia media. > 40 dB es visualmente idéntico. |
 | El puerto 7861 está ocupado | Otra app lo usa | ASCV2 busca el siguiente libre automáticamente. |
 | Quiero empezar de cero sin perder modelos | — | Borra `config.json` y vuelve a abrir: reaparece el asistente. Para rehacer entornos: `ascv2 envs sync <env> --force`. |
+| El instalador pide actualizar cada vez | Versiones anteriores a 2.1 | Desde 2.1 detecta la misma versión y ofrece **Abrir ASCV2**. Para abrirlo usa el icono **ASCV2** (Dock, Launchpad, Aplicaciones). |
+| No aparece el icono ASCV2 | Instalación anterior a 2.1 o se borró | Instalador → **Reparar**, o `bash ASCV2/app/lanzador/crear_app.sh`. |
+| *Ajustes → Actualizar* rechaza el ZIP | ZIP incompleto, de otra app, misma versión o anterior | Descarga de nuevo el ZIP original y elígelo sin descomprimir. |
+| Subtítulos automáticos: «instala Whisper» | Falta `stt-whisper` | Pestaña **Voces** → descargar modelos, o escribe tú el texto de los subtítulos. |
+| Clonar voz: «hacen falta al menos 3 s» | Grabación corta o con silencios | Graba 8–15 s de voz clara, sin música ni eco. |
+| El siguiente vídeo de la cola tarda en empezar | ASCV2 espera a que se libere la memoria | Normal (máx. 60 s); ver `memory_release` en `video.json`. |
+| «Mi carpeta» aparece como no disponible | Disco desconectado | Conéctalo; los vídeos de esa carpeta vuelven a verse en *Proyectos*. |
+

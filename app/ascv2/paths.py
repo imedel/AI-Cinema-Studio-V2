@@ -9,6 +9,7 @@ Todo vive dentro de la carpeta ``ASCV2/`` del disco Thunderbolt (apartado 6.2 de
       models/           pesos descargados (+ HF_HOME)
       app/              este código, models.json, lockfiles
       projects/         entradas, vídeos y JSON de trazabilidad
+      voces/            voces clonadas o creadas (2.1)
       logs/             registros
       config.json       estado del asistente y preferencias
 
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-ENV_NAMES = ("core", "wan", "ltx", "enhance", "eval")
+ENV_NAMES = ("core", "wan", "ltx", "enhance", "eval", "tts")
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,11 @@ class Paths:
     @property
     def projects(self) -> Path:
         return self.root / "projects"
+
+    @property
+    def voices(self) -> Path:
+        """Biblioteca de voces (2.1): una carpeta por voz con ref.wav y meta.json."""
+        return self.root / "voces"
 
     @property
     def logs(self) -> Path:

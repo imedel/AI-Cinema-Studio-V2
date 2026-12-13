@@ -20,6 +20,9 @@ que queda registrado en `models/models.lock.json` junto con el SHA-256 de cada a
 | prompt-vlm | `mlx-community/Qwen3-VL-4B-Instruct-4bit` | 3,1 GB | mejora de prompt **mirando la foto** (2.0) | Apache 2.0 | opcional (con «mejora del texto» en el asistente o desde el Estudio) |
 | eval-dinov2 | `facebook/dinov2-small` | 0,09 GB | métricas | Apache 2.0 | se baja al evaluar |
 | eval-clip | `openai/clip-vit-base-patch32` | 0,61 GB | métricas | MIT | se baja al evaluar |
+| tts-clone | `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` | 3,1 GB | clonar voces y narrar (2.1) | Apache 2.0 | opcional (pestaña Voces) |
+| tts-design | `mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit` | 3,1 GB | voces predefinidas y diseñadas (2.1) | Apache 2.0 | opcional (pestaña Voces) |
+| stt-whisper | `mlx-community/whisper-large-v3-turbo` | 1,6 GB | transcripción y subtítulos automáticos (2.1) | MIT | opcional (pestaña Voces) |
 
 Totales aproximados (sin entornos): **Básico ≈ 41 GB · Recomendado ≈ 136 GB · Completo ≈ 193 GB**.
 Los entornos de Python (MLX, PyTorch para métricas) suman ≈ 5–8 GB más.
@@ -32,7 +35,9 @@ Los entornos de Python (MLX, PyTorch para métricas) suman ≈ 5–8 GB más.
   **< 10 M$ de ingresos anuales**; por encima, licencia de pago. Incluye una política de usos
   prohibidos. Los repositorios de LTX-2.5 exigen aceptar las condiciones en Hugging Face y un token.
 - **Gemma Terms of Use**: uso comercial permitido aceptando la política de uso prohibido de Google.
-- **MIT** (CLIP de OpenAI): solo para métricas.
+- **MIT** (CLIP de OpenAI): solo para métricas. **Whisper** (OpenAI, MIT): transcripción.
+- **Voces clonadas**: solo con permiso de la persona. El Reglamento europeo de IA (UE 2024/1689, art. 50)
+  obliga a indicar que un audio es sintético al publicarlo; ASCV2 pide confirmarlo al clonar.
 
 El asistente muestra estos resúmenes con enlace al texto completo y registra la aceptación en
 `config.json` (`licenses_accepted`) antes de descargar.
@@ -44,6 +49,7 @@ El asistente muestra estos resúmenes con enlace al texto completo y registra la
 | mlx-video (Blaizzy) | inferencia y conversión Wan 2.2 en MLX | `87db56a51758fefb748a359b90a5283bb8ba4837` | MIT |
 | ltx-2-mlx (dgrauet) | inferencia LTX-2.x en MLX | `fb838fbdde30b8f93b6bdf27099528946181c524` (v0.18.0) | MIT |
 | mlx-vlm (Blaizzy) | modelo de visión para mejorar el texto | 0.8.4 (lock del entorno `enhance`) | MIT |
+| mlx-audio (Blaizzy) | voz: Qwen3-TTS y Whisper | 0.6.10 (lock del entorno `tts`) | MIT |
 | MLX (Apple) | framework | 0.32.5 (lock) | MIT |
 | uv (Astral) | gestor de entornos | 0.11.32 (SHA-256 verificado) | MIT / Apache 2.0 |
 | python-build-standalone | Python 3.12 portátil | vía uv | MPL 2.0 / PSF |

@@ -32,6 +32,12 @@
       "summary": "Modelos Qwen3 pequeños (texto y visión) para mejorar prompts. Apache 2.0: uso comercial permitido.",
       "url": "https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507",
       "commercial": true
+    },
+    "mit-whisper": {
+      "name": "MIT (Whisper de OpenAI)",
+      "summary": "Licencia abierta: se usa para transcribir audio (subtítulos automáticos y texto de las voces clonadas). Uso comercial permitido.",
+      "url": "https://github.com/openai/whisper/blob/main/LICENSE",
+      "commercial": true
     }
   },
   "models": {
@@ -336,6 +342,62 @@
       "gated": false,
       "hidden_in_packages": true,
       "source_doc": "https://huggingface.co/openai/clip-vit-base-patch32"
+    },
+    "tts-clone": {
+      "label": "Qwen3-TTS 1.7B Base 8-bit (clonar voces y narrar)",
+      "repo": "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit",
+      "revision": "main",
+      "include": [
+        "*.json",
+        "*.safetensors",
+        "*.txt"
+      ],
+      "size_gb": 3.1,
+      "license": "apache-2.0",
+      "env": "tts",
+      "engine": null,
+      "quant": "int8",
+      "gated": false,
+      "optional": true,
+      "notes": "Clona una voz a partir de 5–20 s de audio con su transcripción y narra cualquier texto con ella (pestaña Voces y narración del Estudio). Qwen3-TTS (Alibaba Qwen, Apache-2.0) convertido a MLX 8 bits por mlx-community; se ejecuta con mlx-audio en el entorno «tts». Admite español, inglés y otros 8 idiomas.",
+      "source_doc": "https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
+    },
+    "tts-design": {
+      "label": "Qwen3-TTS 1.7B VoiceDesign 8-bit (voces predefinidas)",
+      "repo": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit",
+      "revision": "main",
+      "include": [
+        "*.json",
+        "*.safetensors",
+        "*.txt"
+      ],
+      "size_gb": 3.1,
+      "license": "apache-2.0",
+      "env": "tts",
+      "engine": null,
+      "quant": "int8",
+      "gated": false,
+      "optional": true,
+      "notes": "Crea voces nuevas a partir de una descripción (edad, género, acento, timbre). ASCV2 lo usa para las voces predefinidas en español de España e inglés, que después se guardan y narran con el modelo Base. Qwen3-TTS (Alibaba Qwen, Apache-2.0) convertido a MLX 8 bits por mlx-community; se ejecuta con mlx-audio en el entorno «tts». Admite español, inglés y otros 8 idiomas.",
+      "source_doc": "https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit"
+    },
+    "stt-whisper": {
+      "label": "Whisper large-v3-turbo (subtítulos automáticos)",
+      "repo": "mlx-community/whisper-large-v3-turbo",
+      "revision": "main",
+      "include": [
+        "*.json",
+        "*.safetensors"
+      ],
+      "size_gb": 1.6,
+      "license": "mit-whisper",
+      "env": "tts",
+      "engine": null,
+      "quant": "fp16",
+      "gated": false,
+      "optional": true,
+      "notes": "Transcribe con marcas de tiempo el audio que subes o la narración (subtítulos .srt y quemados) y la grabación de referencia al clonar una voz. Whisper (OpenAI, MIT) en MLX.",
+      "source_doc": "https://huggingface.co/mlx-community/whisper-large-v3-turbo"
     }
   },
   "packages": {

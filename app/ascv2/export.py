@@ -200,7 +200,9 @@ def export_video(job_dir: Path, export_id: str, aspect: str | None = None) -> di
     trace = config.read_json(trace_path)
     if not trace:
         raise ExportError(f"No se encontró {trace_path}")
-    src = job_dir / trace["output"]["file"]
+    final = trace.get("final") or {}
+    # 2.1: si hay vídeo final (audio propio, narración o subtítulos) se exporta ese
+    src = job_dir / (final["file"] if final.get("file") and (job_dir / final["file"]).exists() else trace["output"]["file"])
     if aspect is None:
         aspect = (trace.get("params") or {}).get("aspect")
     info = monitor.video_info(src)

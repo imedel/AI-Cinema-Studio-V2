@@ -12,6 +12,7 @@ Seguridad (servidor local):
 from __future__ import annotations
 
 import hashlib
+import subprocess
 import os
 import re
 import math
@@ -31,6 +32,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
 from ascv2 import __version__, admin, config, controls, downloader, envs, keychain, manifest, setup_steps, sysinfo
+from ascv2 import projects_dirs
 from ascv2.bench import blind, decide, metrics, protocol
 from ascv2.paths import get_paths
 from ascv2.runner import GenerationError, GenParams, extract_last_frame, generate, resolved_settings
@@ -39,6 +41,8 @@ from ascv2.tasks import Task, manager
 STATIC = Path(__file__).parent / "static"
 MAX_UPLOAD = 60 * 1024 * 1024
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".heic"}
+MAX_AUDIO = 200 * 1024 * 1024
+HELP_DIR = Path(__file__).resolve().parents[2] / "help"
 
 app = FastAPI(title="ASCV2", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 _PORT = {"value": 7861}
@@ -71,6 +75,14 @@ def _safe_in(base: Path, rel: str) -> Path:
     if p != b and b not in p.parents:
         raise HTTPException(400, "Ruta no válida")
     return p
+
+
+def _job(job: str) -> Path:
+    """Carpeta de un vídeo (predeterminada o carpeta propia, ``@propia/…``)."""
+    try:
+        return projects_dirs.job_dir(job)
+    except projects_dirs.ProjectsDirError as e:
+        raise HTTPException(400, str(e)) from e
 
 
 def _task_or_404(tid: str) -> Task:
@@ -109,7 +121,16 @@ def status():
         "llm_installed": manifest.is_installed("prompt-llm"),
         "enhance": _enhance_status(),
         "active_tasks": [t.as_dict(0) for t in manager().active()],
+        "queue": len(manager().pending("gpu")),
+        "projects_dirs": projects_dirs.status(),
+        "voices_models": _voices_models(),
     }
+
+
+def _voices_models() -> dict:
+    from ascv2 import voices
+
+    return voices.models_status()
 
 
 def _enhance_status() -> dict:
@@ -129,7 +150,9 @@ def api_formats():
 async def set_config(request: Request):
     body = await request.json()
     allowed = {"prompt_enhance", "enhance_backend", "seed_policy", "fixed_seed", "defaults", "engines",
-               "default_exports", "default_aspect"}
+               "default_exports", "default_aspect", "projects_location"}
+    if "projects_location" in body and body["projects_location"] not in projects_dirs.LOCATIONS:
+        raise HTTPException(400, "Ubicación no válida")
     patch = {k: v for k, v in body.items() if k in allowed}
     return config.update(patch)
 
@@ -265,7 +288,7 @@ def prepare_disk():
 async def reveal(request: Request):
     body = await request.json()
     try:
-        admin.reveal_in_finder(_safe_in(get_paths().projects, body.get("job", "")))
+        admin.reveal_in_finder(_job(body.get("job", "")))
     except admin.AdminError as e:
         raise HTTPException(400, str(e)) from e
     return {"ok": True}
@@ -541,7 +564,84 @@ def _params_from_body(b: dict, require_prompt: bool = True) -> GenParams:
                      end_strength=_num(b.get("end_strength"), float) or 1.0,
                      aspect=b.get("aspect") or "auto", resolution=b.get("resolution") or None,
                      duration_s=_num(b.get("duration_s"), float), exports=exports,
-                     mode=b.get("mode") or None, low_ram=b.get("low_ram"))
+                     mode=b.get("mode") or None, low_ram=b.get("low_ram"),
+                     audio=_audio_from_body(b.get("audio")), subtitles=_subs_from_body(b.get("subtitles")),
+                     save_to=_save_to(b.get("save_to")))
+
+
+def _save_to(v) -> str | None:
+    if v in (None, ""):
+        return None
+    if v not in projects_dirs.LOCATIONS:
+        raise HTTPException(400, "Ubicación de proyectos no válida")
+    if v == "propia" and projects_dirs.custom_root() is None:
+        raise HTTPException(400, "La carpeta propia de proyectos no está disponible: revísala en Ajustes")
+    return v
+
+
+def _purge_old(d: Path, max_age_s: float) -> None:
+    """Borra ficheros sueltos más antiguos que *max_age_s* (subidas que nadie llegó a usar)."""
+    import time as _t
+
+    try:
+        for f in d.iterdir():
+            if f.is_file() and _t.time() - f.stat().st_mtime > max_age_s:
+                f.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _num(v, default: float, what: str) -> float:
+    if v in (None, ""):
+        return default
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        raise HTTPException(400, f"Valor no válido para el {what}") from None
+    if x != x or x in (float("inf"), float("-inf")):
+        raise HTTPException(400, f"Valor no válido para el {what}")
+    return x
+
+
+def _audio_from_body(a) -> dict | None:
+    """Audio del Estudio: fichero subido (``/api/upload-audio``) o narración con una voz guardada."""
+    if not a or not isinstance(a, dict) or not a.get("source"):
+        return None
+    from ascv2 import voices
+
+    out = {"mode": a.get("mode") if a.get("mode") in ("replace", "mix") else "replace",
+           "fit": a.get("fit") if a.get("fit") in ("cut", "extend") else "extend",
+           "volume": min(max(_num(a.get("volume"), 1.0, "volumen del audio"), 0.1), 2.0),
+           "lang": a.get("lang") if a.get("lang") in ("es", "en") else "es"}
+    if a["source"] == "file":
+        f = _audio_upload_path(a.get("file"))
+        return {**out, "source": "file", "file": str(f), "name": str(a.get("name") or f.name)[:120]}
+    if a["source"] == "voice":
+        text = (a.get("text") or "").strip()
+        if not text:
+            raise HTTPException(400, "Escribe el texto que debe leer la voz")
+        if len(text) > voices.MAX_NARRATION_CHARS:
+            raise HTTPException(400, f"La narración supera {voices.MAX_NARRATION_CHARS} caracteres")
+        try:
+            meta = voices.get_voice(a.get("voice") or "")
+        except voices.VoiceError as e:
+            raise HTTPException(400, str(e)) from e
+        if not voices.models_status().get("tts-clone"):
+            raise HTTPException(400, "Para narrar hace falta el modelo de voz Qwen3-TTS Base (pestaña Voces)")
+        return {**out, "source": "voice", "voice": meta["id"], "text": text, "lang": meta.get("lang", "es")}
+    raise HTTPException(400, "Origen de audio desconocido")
+
+
+def _subs_from_body(sb) -> dict | None:
+    if not sb or not isinstance(sb, dict) or not sb.get("source"):
+        return None
+    if sb["source"] not in ("auto", "text"):
+        raise HTTPException(400, "Origen de subtítulos desconocido")
+    text = (sb.get("text") or "").strip()
+    if sb["source"] == "text" and not text:
+        raise HTTPException(400, "Escribe el texto de los subtítulos")
+    return {"source": sb["source"], "text": text[:5000], "burn": bool(sb.get("burn")),
+            "lang": sb.get("lang") if sb.get("lang") in ("es", "en") else None}  # None: Whisper detecta el idioma
 
 
 def _engine_for(p: GenParams) -> str:
@@ -559,6 +659,9 @@ def _engine_for(p: GenParams) -> str:
 async def api_estimate(request: Request):
     """Ajustes resultantes (tamaño, fotogramas, duración) y riesgo de memoria, sin generar."""
     b = await request.json()
+    # El audio y los subtítulos no cambian el tamaño ni la duración del motor, y mientras el usuario
+    # los rellena estarían incompletos: no se validan aquí (sí al generar).
+    b = {k: v for k, v in b.items() if k not in ("audio", "subtitles")}
     p = _params_from_body(b, require_prompt=False)
     name = _engine_for(p)
     try:
@@ -581,11 +684,37 @@ async def api_generate(request: Request):
         raise HTTPException(400, str(e)) from e
 
     def run(task: Task):
-        return generate(p, lambda d: task.update(**d), task.cancel)
+        return _with_release(task, lambda: generate(p, lambda d: task.update(**d), task.cancel))
 
     label = "Fotograma a fotograma" if p.workflow == "flf" else name
     title = f"{label}: {p.prompt[:50]}"
-    return _task_view(manager().submit("generate", title, run, lane="gpu", meta={"workflow": p.workflow}))
+    meta = {"workflow": p.workflow, "engine": name, "prompt": p.prompt[:300], "preset": p.preset,
+            "image_url": f"/files/_subidas/{Path(p.image).name}", "save_to": p.save_to or projects_dirs.location_default(),
+            "audio": (p.audio or {}).get("source"), "subtitles": bool(p.subtitles),
+            "duration_s": p.duration_s, "aspect": p.aspect}
+    return _task_view(manager().submit("generate", title, run, lane="gpu", meta=meta))
+
+
+def _with_release(task: Task, fn):
+    """Ejecuta un trabajo de la GPU y, pase lo que pase, libera la memoria antes del siguiente."""
+    from ascv2 import memrelease
+
+    res = None
+    try:
+        res = fn()
+        return res
+    finally:
+        try:
+            rel = memrelease.release(lambda d: task.update(**d))
+            if isinstance(res, dict) and res.get("job"):
+                res["memory_release"] = rel
+                vj = projects_dirs.job_dir(res["job"]) / "video.json"
+                if vj.exists():
+                    t = config.read_json(vj) or {}
+                    t["memory_release"] = rel
+                    config.write_json_atomic(vj, t)
+        except Exception:  # noqa: BLE001 - nunca impide terminar el trabajo
+            pass
 
 
 def _vlm_image(path: Path | None) -> str | None:
@@ -601,6 +730,27 @@ def _vlm_image(path: Path | None) -> str | None:
         img.thumbnail((1024, 1024))
         img.save(out, "PNG")
     return str(out)
+
+
+@app.get("/api/skills")
+def api_skills():
+    """Skills de mejora del texto (una por motor) para la interfaz."""
+    from ascv2 import enhance as enh
+
+    return {"skills": enh.list_skills()}
+
+
+@app.get("/api/skills/{skill_id}")
+def api_skill(skill_id: str):
+    from ascv2 import enhance as enh
+
+    if skill_id not in enh.SKILL_IDS:
+        raise HTTPException(404, "Skill desconocida")
+    sk = enh.load_skill(skill_id)
+    md = (enh.skills_dir() / skill_id / "SKILL.md").read_text(encoding="utf-8")
+    body = md.split("\n---", 1)[-1] if md.startswith("---") else md
+    return {"id": skill_id, "nombre": sk.get("nombre"), "resumen": sk.get("resumen"), "markdown": body.strip(),
+            "base": sk.get("base"), "system_prompt": enh.system_prompt(skill_id, True, 5.0, False)}
 
 
 @app.post("/api/enhance")
@@ -620,8 +770,11 @@ async def api_enhance(request: Request):
     backend = b.get("backend") or config.load().get("enhance_backend", "auto")
     try:
         # El modelo local puede tardar: se ejecuta en un hilo para no congelar el servidor.
+        dur = b.get("duration_s")
+        dur = float(dur) if isinstance(dur, (int, float)) and 0 < float(dur) < 120 else None
         text, info = await run_in_threadpool(enh.enhance, b.get("prompt", ""), backend, engine,
-                                             b.get("model") or None, workflow, images)
+                                             b.get("model") or None, workflow, images, dur,
+                                             bool(b.get("external_audio")))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, f"No se pudo mejorar el texto: {e}") from e
     return {"prompt": text, "info": info}
@@ -631,7 +784,7 @@ async def api_enhance(request: Request):
 async def api_export(request: Request):
     """Exporta un vídeo ya generado a uno o varios formatos (tarea en segundo plano)."""
     b = await request.json()
-    job = _safe_in(get_paths().projects, b.get("job", ""))
+    job = _job(b.get("job", ""))
     if not (job / "video.json").exists():
         raise HTTPException(404, "No encontrado")
     ids = b.get("formats") or []
@@ -662,8 +815,13 @@ def _job_entry(vjson: Path) -> dict | None:
     t = config.read_json(vjson)
     if not t:
         return None
-    rel = vjson.parent.relative_to(get_paths().projects)
+    rel = projects_dirs.job_id(vjson.parent)
+    final = t.get("final") or {}
+    vfile = final["file"] if final.get("file") and (vjson.parent / final["file"]).exists() else t["output"]["file"]
     return {
+        "location": "propia" if rel.startswith(projects_dirs.CUSTOM_PREFIX) else "predeterminada",
+        "final": final or None, "subtitles_url": (f"/files/{rel}/{final['subtitles']['file']}"
+                                                  if (final.get("subtitles") or {}).get("file") else None),
         "job": str(rel), "created_at": t.get("created_at"), "engine": t.get("engine"), "preset": t.get("preset"),
         "prompt": (t.get("prompt") or {}).get("original"), "prompt_used": (t.get("prompt") or {}).get("used"),
         "seed": (t.get("params") or {}).get("seed"),
@@ -671,7 +829,8 @@ def _job_entry(vjson: Path) -> dict | None:
         "frames": (t.get("params") or {}).get("frames"), "time_s": (t.get("timing") or {}).get("total_s"),
         "peak_memory_bytes": (t.get("memory") or {}).get("peak_footprint_bytes") or (t.get("memory") or {}).get("max_rss_bytes"),
         "pressure_max": (t.get("memory") or {}).get("pressure_max"),
-        "video_url": f"/files/{rel}/{t['output']['file']}", "json_url": f"/files/{rel}/video.json",
+        "video_url": f"/files/{rel}/{vfile}", "json_url": f"/files/{rel}/video.json",
+        "engine_video_url": f"/files/{rel}/{t['output']['file']}",
         "image_url": f"/files/{rel}/{t['input_image']['prepared_file']}",
         "comparison": t.get("comparison_with_original"), "has_audio": (t.get("output") or {}).get("has_audio"),
         "workflow": t.get("workflow", "i2v"), "duration_s": (t.get("params") or {}).get("duration_s"),
@@ -684,18 +843,19 @@ def _job_entry(vjson: Path) -> dict | None:
 
 @app.get("/api/projects")
 def projects(limit: int = 200, include_bench: bool = False):
-    root = get_paths().projects
-    if not root.exists():
-        return []
-    files = [p for p in root.glob("**/video.json")
-             if include_bench or "benchmark" not in p.relative_to(root).parts[:1]]
+    files = []
+    for loc, root in projects_dirs.roots():
+        if not root.exists():
+            continue
+        files += [p for p in root.glob("**/video.json")
+                  if loc != "predeterminada" or include_bench or "benchmark" not in p.relative_to(root).parts[:1]]
     files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     return [e for e in (_job_entry(f) for f in files[:limit]) if e]
 
 
 @app.delete("/api/projects/{job:path}")
 def project_delete(job: str):
-    p = _safe_in(get_paths().projects, job)
+    p = _job(job)
     if not (p / "video.json").exists():
         raise HTTPException(404, "No encontrado")
     shutil.rmtree(p)
@@ -705,13 +865,13 @@ def project_delete(job: str):
 @app.post("/api/projects/regenerate")
 async def project_regenerate(request: Request):
     b = await request.json()
-    trace = _safe_in(get_paths().projects, b.get("job", "")) / "video.json"
+    trace = _job(b.get("job", "")) / "video.json"
     if not trace.exists():
         raise HTTPException(404, "No encontrado")
     from ascv2.runner import regenerate
 
     def run(task: Task):
-        return regenerate(trace, lambda d: task.update(**d), task.cancel)
+        return _with_release(task, lambda: regenerate(trace, lambda d: task.update(**d), task.cancel))
 
     wf = ((config.read_json(trace) or {}).get("params") or {}).get("workflow") or "i2v"
     return _task_view(manager().submit("generate", f"Regenerar {b.get('job')}", run, lane="gpu",
@@ -721,7 +881,7 @@ async def project_regenerate(request: Request):
 @app.post("/api/projects/lastframe")
 async def project_lastframe(request: Request):
     b = await request.json()
-    job = _safe_in(get_paths().projects, b.get("job", ""))
+    job = _job(b.get("job", ""))
     t = config.read_json(job / "video.json")
     if not t:
         raise HTTPException(404, "No encontrado")
@@ -843,6 +1003,357 @@ async def bench_report(request: Request):
 
 
 # --- estáticos ---------------------------------------------------------------------------------
+# --- 2.1 · audio del Estudio --------------------------------------------------------------------
+
+def _audio_dir() -> Path:
+    d = _uploads() / "_audio"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _audio_upload_path(name: str | None) -> Path:
+    if not name:
+        raise HTTPException(400, "Elige un audio")
+    p = _safe_in(_audio_dir(), name)
+    if not p.exists():
+        raise HTTPException(400, "El audio ya no existe: súbelo de nuevo")
+    return p
+
+
+async def _save_audio(file: UploadFile, dest_dir: Path) -> tuple[Path, dict]:
+    from ascv2 import monitor, postaudio
+
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in postaudio.AUDIO_EXTS:
+        raise HTTPException(400, "Formato de audio no admitido: usa WAV, MP3, M4A, AAC, FLAC, OGG o AIFF")
+    data = await file.read()
+    if len(data) > MAX_AUDIO:
+        raise HTTPException(400, "El audio supera 200 MB")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"{hashlib.sha256(data).hexdigest()[:16]}{ext}"
+    dest.write_bytes(data)
+    info = await run_in_threadpool(monitor.video_info, dest)
+    if info.get("has_audio") and not info.get("duration_s"):
+        # Las grabaciones WebM del micrófono (MediaRecorder de Chrome) no llevan la duración en la
+        # cabecera: se pasan a WAV (sin pérdidas) para poder medirlas y usarlas.
+        wav = dest.with_name(dest.stem + "_pcm.wav")
+        r = await run_in_threadpool(lambda: subprocess.run(
+            [monitor.ffmpeg_exe(), "-y", "-hide_banner", "-loglevel", "error", "-i", str(dest), "-vn",
+             "-c:a", "pcm_s16le", str(wav)], capture_output=True, text=True))
+        if r.returncode == 0 and wav.is_file():
+            dest.unlink(missing_ok=True)
+            dest = wav
+            info = await run_in_threadpool(monitor.video_info, dest)
+    if not info.get("duration_s") or not info.get("has_audio"):
+        dest.unlink(missing_ok=True)
+        raise HTTPException(400, "El archivo no contiene audio legible")
+    return dest, info
+
+
+@app.post("/api/upload-audio")
+async def upload_audio(file: UploadFile = File(...)):
+    p, info = await _save_audio(file, _audio_dir())
+    return {"audio": p.name, "url": f"/files/_subidas/_audio/{p.name}", "name": file.filename,
+            "duration_s": info.get("duration_s")}
+
+
+# --- 2.1 · cola de la GPU ------------------------------------------------------------------------
+
+@app.get("/api/queue")
+def queue_list():
+    m = manager()
+    running = [t.as_dict(5) for t in m.list() if t.lane == "gpu" and t.state == "running"]
+    waiting = [t.as_dict(0) for t in m.pending("gpu")]
+    recent = [t.as_dict(0) for t in m.list() if t.lane == "gpu" and t.state in ("done", "error", "cancelled")][:15]
+    return {"running": running, "waiting": waiting, "recent": recent}
+
+
+@app.post("/api/queue/{tid}/move")
+async def queue_move(tid: str, request: Request):
+    b = await request.json()
+    if b.get("where") not in ("up", "down", "first", "last"):
+        raise HTTPException(400, "Movimiento no válido")
+    if not manager().move(tid, b["where"]):
+        raise HTTPException(400, "Ese trabajo ya no está esperando en la cola")
+    return queue_list()
+
+
+# --- 2.1 · carpeta de proyectos ------------------------------------------------------------------
+
+@app.get("/api/settings/projects")
+def settings_projects():
+    return projects_dirs.status()
+
+
+@app.post("/api/settings/projects")
+async def settings_projects_set(request: Request):
+    b = await request.json()
+    cfg = config.load()
+    if "custom" in b:
+        if b["custom"] in (None, ""):
+            cfg["projects_dir"] = None
+            cfg["projects_location"] = "predeterminada"
+        else:
+            try:
+                cfg["projects_dir"] = str(projects_dirs.validate_custom(str(b["custom"])))
+            except projects_dirs.ProjectsDirError as e:
+                raise HTTPException(400, str(e)) from e
+    if "location" in b:
+        if b["location"] not in projects_dirs.LOCATIONS:
+            raise HTTPException(400, "Ubicación no válida")
+        if b["location"] == "propia" and not cfg.get("projects_dir"):
+            raise HTTPException(400, "Primero elige tu carpeta propia")
+        cfg["projects_location"] = b["location"]
+    config.save(cfg)
+    return projects_dirs.status()
+
+
+@app.post("/api/settings/choose-folder")
+def choose_folder():
+    """Abre el selector de carpetas de macOS (el servidor corre en el propio Mac del usuario)."""
+    if not sysinfo.IS_MAC:
+        raise HTTPException(400, "El selector de carpetas solo está disponible en macOS: escribe la ruta")
+    import subprocess
+
+    script = ('POSIX path of (choose folder with prompt "Elige la carpeta donde ASCV2 guardará tus proyectos")')
+    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=600)
+    if r.returncode != 0:
+        return {"path": None, "cancelled": True}
+    return {"path": r.stdout.strip().rstrip("/") or None, "cancelled": False}
+
+
+@app.get("/files/@propia/{path:path}")
+def custom_files(path: str):
+    root = projects_dirs.custom_root()
+    if root is None:
+        raise HTTPException(404, "La carpeta propia no está disponible")
+    p = _safe_in(root, path)
+    if not p.is_file():
+        raise HTTPException(404, "No encontrado")
+    return FileResponse(p)
+
+
+# --- 2.1 · voces ---------------------------------------------------------------------------------
+
+def _voice_err(e: Exception) -> HTTPException:
+    return HTTPException(400, str(e))
+
+
+@app.get("/api/voices")
+def voices_list():
+    from ascv2 import voices
+
+    return {"voices": voices.list_voices(), "presets": voices.presets(), "models": voices.models_status(),
+            "env_ready": envs.is_ready("tts")}
+
+
+@app.post("/api/voices/clone")
+async def voices_clone(name: str = Form(""), lang: str = Form("es"), gender: str = Form(""),
+                       ref_text: str = Form(""), consent: str = Form(""), file: UploadFile = File(...)):
+    from ascv2 import voices
+
+    if consent not in ("1", "true", "on", "si", "sí"):
+        raise HTTPException(400, "Confirma que tienes permiso de la persona cuya voz vas a clonar")
+    if lang not in voices.LANGS:
+        raise HTTPException(400, "Idioma no admitido")
+    if not voices.models_status().get("tts-clone"):
+        raise HTTPException(400, "Para clonar voces hace falta el modelo Qwen3-TTS Base (descárgalo arriba)")
+    if not ref_text.strip() and not voices.models_status().get("stt-whisper"):
+        raise HTTPException(400, "Escribe lo que se dice en la grabación o instala Whisper para transcribirla solo")
+    subidas = get_paths().voices / "_subidas"
+    _purge_old(subidas, 24 * 3600)  # grabaciones de clonaciones canceladas antes de empezar
+    src, _info = await _save_audio(file, subidas)
+
+    def run(task: Task):
+        try:
+            v = voices.clone_voice(name, lang, gender, src, ref_text, True, lambda m: task.update(message=m),
+                                   task.cancel)
+        finally:
+            src.unlink(missing_ok=True)
+        return {"voice": v}
+
+    return _task_view(manager().submit("voice", f"Clonar voz «{name or 'Mi voz'}»",
+                                       lambda t: _with_release(t, lambda: run(t)), lane="gpu",
+                                       meta={"voice_op": "clone", "prompt": name}))
+
+
+@app.post("/api/voices/design")
+async def voices_design(request: Request):
+    from ascv2 import voices
+
+    b = await request.json()
+    if not isinstance(b, dict):
+        raise HTTPException(400, "Petición no válida")
+    for k in ("replace", "preset", "instruct", "name", "lang", "gender", "sample"):
+        if b.get(k) is not None and not isinstance(b.get(k), str):
+            raise HTTPException(400, f"Valor no válido en «{k}»")
+    if not voices.models_status().get("tts-design"):
+        raise HTTPException(400, "Para crear voces hace falta el modelo Qwen3-TTS VoiceDesign (descárgalo arriba)")
+    pid = b.get("preset") or None
+    try:
+        label = voices.preset(pid)["name"] if pid else (b.get("name") or "Voz")
+    except voices.VoiceError as e:
+        raise _voice_err(e) from e
+    if b.get("replace"):  # «Volver a crear»: se descarta el borrador anterior
+        try:
+            if voices.get_voice(b["replace"]).get("draft"):
+                voices.delete_voice(b["replace"])
+        except voices.VoiceError:
+            pass
+
+    def run(task: Task):
+        v = voices.design_voice(pid, instruct=b.get("instruct"), name=b.get("name"), lang=b.get("lang"),
+                                gender=b.get("gender"), sample=b.get("sample"),
+                                log=lambda m: task.update(message=m), cancel=task.cancel)
+        return {"voice": v}
+
+    return _task_view(manager().submit("voice", f"Crear voz «{label}»", lambda t: _with_release(t, lambda: run(t)),
+                                       lane="gpu", meta={"voice_op": "design", "prompt": label}))
+
+
+@app.post("/api/voices/{vid}/keep")
+def voices_keep(vid: str):
+    from ascv2 import voices
+
+    try:
+        return voices.keep_voice(vid)
+    except voices.VoiceError as e:
+        raise _voice_err(e) from e
+
+
+@app.post("/api/voices/{vid}/rename")
+async def voices_rename(vid: str, request: Request):
+    from ascv2 import voices
+
+    b = await request.json()
+    try:
+        return voices.rename_voice(vid, b.get("name", ""))
+    except voices.VoiceError as e:
+        raise _voice_err(e) from e
+
+
+@app.post("/api/voices/{vid}/preview")
+async def voices_preview(vid: str, request: Request):
+    from ascv2 import voices
+
+    b = await request.json()
+    try:
+        meta = voices.get_voice(vid)
+    except voices.VoiceError as e:
+        raise _voice_err(e) from e
+    if not voices.models_status().get("tts-clone"):
+        raise HTTPException(400, "Para escuchar la voz hace falta el modelo Qwen3-TTS Base")
+
+    def run(task: Task):
+        return voices.preview(vid, b.get("text"), lambda m: task.update(message=m), task.cancel)
+
+    return _task_view(manager().submit("voice", f"Probar voz «{meta.get('name')}»",
+                                       lambda t: _with_release(t, lambda: run(t)), lane="gpu",
+                                       meta={"voice_op": "preview", "prompt": meta.get("name")}))
+
+
+@app.delete("/api/voices/{vid}")
+def voices_delete(vid: str):
+    from ascv2 import voices
+
+    try:
+        voices.delete_voice(vid)
+    except voices.VoiceError as e:
+        raise _voice_err(e) from e
+    return {"deleted": vid}
+
+
+@app.get("/voces/{vid}/{name}")
+def voices_file(vid: str, name: str):
+    from ascv2 import voices
+
+    if name not in ("ref.wav", "prueba.wav"):
+        raise HTTPException(404, "No encontrado")
+    try:
+        p = voices.voice_dir(vid) / name
+    except voices.VoiceError as e:
+        raise HTTPException(404, "No encontrado") from e
+    if not p.is_file():
+        raise HTTPException(404, "No encontrado")
+    return FileResponse(p, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+# --- 2.1 · actualizar desde un ZIP -------------------------------------------------------------
+
+_UPDATE: dict[str, Any] = {}
+
+
+@app.post("/api/update/upload")
+async def update_upload(file: UploadFile = File(...)):
+    from ascv2 import updater
+
+    if not (file.filename or "").lower().endswith(".zip"):
+        raise HTTPException(400, "Elige el fichero .zip de la nueva versión")
+    tmp = updater.update_dir() / "_subida.zip"
+    size = 0
+    with open(tmp, "wb") as out:
+        while chunk := await file.read(1024 * 1024):
+            size += len(chunk)
+            if size > updater.MAX_ZIP:
+                out.close()
+                tmp.unlink(missing_ok=True)
+                raise HTTPException(400, "El fichero es demasiado grande para ser una actualización de ASCV2")
+            out.write(chunk)
+    try:
+        info = await run_in_threadpool(updater.stage, tmp)
+    except updater.UpdateError as e:
+        raise HTTPException(400, str(e)) from e
+    finally:
+        tmp.unlink(missing_ok=True)
+    _UPDATE.clear()
+    _UPDATE.update(info)
+    return info
+
+
+@app.post("/api/update/apply")
+def update_apply():
+    from ascv2 import updater
+
+    if not _UPDATE.get("staged"):
+        raise HTTPException(400, "Primero elige el ZIP de la nueva versión")
+    active = [t for t in manager().active() if t.lane in ("gpu", "io")]
+    if active:
+        raise HTTPException(400, f"Hay {len(active)} trabajo(s) en curso o en cola (vídeos, voces o descargas): "
+                                 "espera a que terminen o cancélalos")
+    try:
+        r = updater.launch(Path(_UPDATE["staged"]))
+    except updater.UpdateError as e:
+        raise HTTPException(400, str(e)) from e
+    return {**r, "version": _UPDATE.get("version")}
+
+
+# --- 2.1 · ayuda por herramientas --------------------------------------------------------------
+
+@app.get("/api/help")
+def help_index():
+    idx = HELP_DIR / "indice.json"
+    data = config.read_json(idx) or {"sections": []}
+    return data
+
+
+@app.get("/api/help/{sid}")
+def help_section(sid: str):
+    if not re.fullmatch(r"[a-z0-9_-]{1,40}", sid):
+        raise HTTPException(404, "No encontrado")
+    f = HELP_DIR / f"{sid}.md"
+    if not f.is_file():
+        raise HTTPException(404, "No encontrado")
+    return {"id": sid, "markdown": f.read_text(encoding="utf-8")}
+
+
+@app.get("/help/{path:path}")
+def help_files(path: str):
+    p = _safe_in(HELP_DIR, path)
+    if not p.is_file() or p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"):
+        raise HTTPException(404, "No encontrado")
+    return FileResponse(p, headers={"Cache-Control": "max-age=3600"})
+
+
 
 @app.get("/")
 def index():
@@ -899,6 +1410,12 @@ def serve(port: int | None = None, open_browser: bool = True) -> None:
         setup_steps.ensure_ffmpeg(log=lambda _m: None)
     except Exception as exc:  # noqa: BLE001 - no impide arrancar la interfaz
         print(f"Aviso: no se pudo preparar ffmpeg ({exc})")
+    try:
+        from ascv2 import updater
+
+        updater.cleanup()
+    except Exception:  # noqa: BLE001
+        pass
     try:
         from ascv2 import enhance
 

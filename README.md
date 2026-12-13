@@ -1,4 +1,4 @@
-# AI Studio Cinema V2 (ASCV2) · versión 2.0 (Fase 1 + Fase 2)
+# AI Studio Cinema V2 (ASCV2) · versión 2.1
 
 **Animar una foto a partir de un texto (Image-to-Video) y crear vídeos que van de un fotograma a
 otro, 100 % en local, en un Mac con Apple Silicon.**
@@ -7,6 +7,9 @@ sobre MLX, interfaz web en español con modo oscuro, asistente, gestor de modelo
 evaluación comparativa. *Versión 2.0*: opciones avanzadas explicadas, duración de 3 s al máximo de
 cada modelo, proporciones y formatos para redes sociales, mejora del texto adaptada al motor (mirando
 la foto) y **Fase 2 · Fotograma a fotograma** (vídeo del fotograma 1 al 2, de 5 a 20 s, con LTX).
+*Versión 2.1*: mejora del texto con **skills por motor**, **audio y subtítulos** en el Estudio, **cola** de
+proyectos con **liberación de memoria** entre vídeos, carpeta de proyectos a elegir, pestaña **Voces**
+(clonar y voces predefinidas en español de España e inglés), **Actualizar** desde la app y ayuda ilustrada.
 Ver [CHANGELOG](CHANGELOG.md).
 
 ```
@@ -74,7 +77,8 @@ ASCV2/
 ## 2. Uso
 
 **Interfaz web** (`http://127.0.0.1:7861`, solo accesible desde tu Mac): pestañas *Estudio*,
-*Fotograma a fotograma*, *Proyectos*, *Gestor de modelos*, *Evaluación* y *Ayuda*. Arrastra una foto,
+*Fotograma a fotograma*, *Cola*, *Proyectos*, *Voces*, *Gestor de modelos*, *Evaluación*, *Ajustes* y
+*Ayuda* (dividida por herramientas, con capturas). Arrastra una foto,
 describe el movimiento (en español; la mejora del texto lo adapta al motor), elige *Borrador* o
 *Final*, la **proporción** (16:9, 9:16, 1:1, 4:5, 2:3, 21:9 o la de la foto, con las redes en las
 que encaja), la **duración** y los **formatos de salida** (MP4 H.264/HEVC, ProRes, WebM, GIF) y pulsa
@@ -108,7 +112,8 @@ Documentación detallada en [`docs/`](docs):
 [Evaluación](docs/EVALUACION.md) ·
 [Modelos y licencias](docs/MODELOS_Y_LICENCIAS.md) ·
 [Solución de problemas](docs/SOLUCION_PROBLEMAS.md) ·
-[Fuentes](docs/FUENTES.md)
+[Fuentes](docs/FUENTES.md) ·
+[Investigación de modelos (dic. 2026)](docs/INVESTIGACION_2026-12.md)
 
 ## 3. Desviaciones del plan (y por qué)
 
@@ -132,6 +137,10 @@ Todas están verificadas contra el código fuente de las librerías en los commi
 
 ## 4. Estado de las pruebas
 
+- **2.1**: 98 pruebas automáticas (`app/tests`, incluidas las nuevas de `test_v21.py` y `test_v21_revision.py`: audio y subtítulos
+  con ffmpeg real, cola, carpeta propia, voces con el modelo simulado, actualizador y ayuda) y la interfaz
+  recorrida en un navegador headless para las capturas de la ayuda. La voz real (Qwen3-TTS/Whisper en
+  MLX) solo se puede probar en el Mac.
 - **Revisión de código** por un subagente independiente: 18 hallazgos (6 importantes), todos
   corregidos y cubiertos por pruebas de regresión (`app/tests/test_review_fixes.py`).
 - **Probado aquí** (Linux, sin GPU): 35 pruebas automáticas (`app/tests`) — preprocesado y múltiplos,

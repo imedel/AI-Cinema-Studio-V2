@@ -5,7 +5,9 @@ const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const view = $("#view");
 const S = {
   status: null,
-  studio: { preset: "draft", engine: "", upload: null, uploadUrl: null, task: null, result: null },
+  studio: { preset: "draft", engine: "", upload: null, uploadUrl: null, task: null, result: null,
+    audio: { on: false, source: "voice", mode: "replace", fit: "extend", volume: 1 }, subs: { on: false, source: "auto", burn: true }, saveTo: null },
+  voices: null,
   flf: { flf: true, preset: "draft", upload: null, uploadUrl: null, endUpload: null, endUrl: null, endStrength: 1.0, task: null, result: null },
 };
 
@@ -61,6 +63,63 @@ function pollTask(id, onUpdate, interval = 1000) {
 function stopPoll(id) { const p = pollers.get(id); if (p) { if (p.stop) p.stop(); else clearTimeout(p); pollers.delete(id); } }
 function stopAllPolls() { for (const id of [...pollers.keys()]) stopPoll(id); }
 
+// Markdown mínimo y seguro (se escapa todo antes de dar formato): ayuda y skills
+function mdInline(t) {
+  return esc(t)
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt, src) => /^(\/|https?:)/.test(src) || /^[\w./-]+$/.test(src) ? `<img class="mdimg" loading="lazy" alt="${alt}" src="${src.startsWith("/") || src.startsWith("http") ? src : "/help/" + src}">` : m)
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, txt, href) => /^(https?:|#)/.test(href) ? `<a href="${href}" ${href.startsWith("#") ? "" : 'target="_blank" rel="noopener"'}>${txt}</a>` : txt)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>");
+}
+function md(src) {
+  const lines = String(src || "").replace(/\r/g, "").split("\n");
+  const out = []; let i = 0;
+  const isTable = (l) => /^\s*\|.*\|\s*$/.test(l);
+  while (i < lines.length) {
+    const l = lines[i];
+    if (!l.trim()) { i++; continue; }
+    let m;
+    if ((m = l.match(/^(#{1,4})\s+(.*)$/))) { const n = Math.min(4, m[1].length + 1); const id = m[2].toLowerCase().normalize("NFD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-"); out.push(`<h${n} id="h-${id}">${mdInline(m[2])}</h${n}>`); i++; continue; }
+    if (/^```/.test(l)) { const buf = []; i++; while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++; out.push(`<pre class="log">${esc(buf.join("\n"))}</pre>`); continue; }
+    if (/^>\s?/.test(l)) { const buf = []; while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, "")); out.push(`<div class="note small">${mdInline(buf.join(" "))}</div>`); continue; }
+    if (isTable(l) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+      const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => mdInline(c.trim()));
+      const head = cells(l); i += 2; const rows = [];
+      while (i < lines.length && isTable(lines[i])) rows.push(cells(lines[i++]));
+      out.push(`<div class="table-wrap"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`); continue;
+    }
+    if (/^\s*([-*]|\d+\.)\s+/.test(l)) {
+      const ordered = /^\s*\d+\./.test(l); const items = [];
+      while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) {
+        let item = lines[i++].replace(/^\s*([-*]|\d+\.)\s+/, "");
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*]|\d+\.)\s+/.test(lines[i])) item += " " + lines[i++].trim();
+        items.push(`<li>${mdInline(item)}</li>`);
+      }
+      out.push(ordered ? `<ol>${items.join("")}</ol>` : `<ul>${items.join("")}</ul>`); continue;
+    }
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|>|\s*([-*]|\d+\.)\s+)/.test(lines[i]) && !isTable(lines[i])) buf.push(lines[i++]);
+    out.push(`<p>${mdInline(buf.join(" "))}</p>`);
+  }
+  return out.join("\n");
+}
+function modal(title, html) {
+  const d = document.createElement("dialog"); d.className = "modal";
+  d.innerHTML = `<div class="row between"><h2 style="margin:0">${esc(title)}</h2><button class="small ghost" data-close>Cerrar ✕</button></div><div class="mdbody">${html}</div>`;
+  document.body.appendChild(d);
+  d.addEventListener("close", () => d.remove());
+  $("[data-close]", d).onclick = () => d.close();
+  d.addEventListener("click", (e) => { if (e.target === d) d.close(); });
+  d.showModal();
+  return d;
+}
+async function showSkill(id) {
+  const r = await api(`/api/skills/${encodeURIComponent(id)}`);
+  modal(`Skill · ${r.nombre}`, `<p class="muted">${esc(r.resumen)}</p>${md(r.markdown)}
+    <details><summary>Instrucciones completas que recibe el modelo (ejemplo para un clip de 5 s)</summary><pre class="log">${esc(r.system_prompt)}</pre></details>`);
+}
+
 function barHtml(pct, indet = false) { return `<div class="bar ${indet ? "indeterminate" : ""}"><i style="width:${indet ? 35 : Math.max(0, Math.min(100, pct || 0))}%"></i></div>`; }
 
 async function refreshStatus() { S.status = await api("/api/status"); return S.status; }
@@ -73,13 +132,14 @@ async function refreshIndicator() {
     const act = st.active_tasks || [];
     if (act.length) { el.hidden = false; el.textContent = act.length === 1 ? act[0].title : `${act.length} tareas en curso`; }
     else el.hidden = true;
+    const q = $("#qcount"); if (q) { q.hidden = !st.queue; q.textContent = st.queue || ""; }
   } catch { /* */ }
 }
-$("#task-indicator").addEventListener("click", () => (location.hash = "#/modelos"));
+$("#task-indicator").addEventListener("click", () => (location.hash = "#/cola"));
 setInterval(refreshIndicator, 5000);
 
 // ---------- enrutado ----------
-const routes = { asistente: renderWizard, estudio: renderStudio, fotogramas: renderFlf, proyectos: renderProjects, modelos: renderModels, evaluacion: renderBench, ayuda: renderHelp };
+const routes = { asistente: renderWizard, estudio: renderStudio, fotogramas: renderFlf, cola: renderQueue, proyectos: renderProjects, voces: renderVoices, modelos: renderModels, evaluacion: renderBench, ajustes: renderSettings, ayuda: renderHelp };
 async function router() {
   stopAllPolls();
   const st = await refreshStatus().catch(() => null);
@@ -448,6 +508,13 @@ function settingsBody(ss) {
     enhance: !!(ss.enhance ?? S.status.config.prompt_enhance),
   };
   if (ss.flf) Object.assign(body, { workflow: "flf", end_upload: ss.endUpload, end_strength: ss.endStrength || 1.0 });
+  if (ss.saveTo) body.save_to = ss.saveTo;
+  if (!ss.flf && ss.audio && ss.audio.on) {
+    const a = ss.audio;
+    body.audio = a.source === "file" ? { source: "file", file: a.file, name: a.fileName, mode: a.mode, fit: a.fit, volume: a.volume, lang: a.lang || "es" }
+      : { source: "voice", voice: a.voice, text: a.text || "", mode: a.mode, fit: a.fit, volume: a.volume };
+  }
+  if (!ss.flf && ss.subs && ss.subs.on) body.subtitles = { source: ss.subs.source, text: ss.subs.text || "", burn: !!ss.subs.burn, lang: ss.audio && ss.audio.on && ss.audio.source === "file" ? (ss.audio.lang || "es") : null };
   return body;
 }
 
@@ -485,8 +552,10 @@ function wirePrompt(ss) {
   const en = S.status.enhance || {};
   const updStyle = () => {
     const ek = engineKey(ss);
-    const style = ss.flf ? "flf" : ek === "ltx" ? ((S.status.engines.ltx?.model || "").startsWith("ltx25") ? "ltx25" : "ltx23") : ($("#prompt").value.trim() ? "wan" : "wan_vacio");
-    $("#enhstyle").textContent = `Se adapta al motor: ${(en.styles || {})[style] || style}.`;
+    const sid = ss.flf ? "flf" : ek === "ltx" ? ((S.status.engines.ltx?.model || "").startsWith("ltx25") ? "ltx25" : "ltx23") : ["fastwan", "wan14b"].includes(ek) ? ek : "wan5b";
+    const sk = (en.skills || []).find((x) => x.id === sid);
+    $("#enhstyle").innerHTML = sk ? `Skill del motor: <b>${esc(sk.nombre)}</b> — ${esc(sk.resumen)} <button class="small ghost" data-skill="${esc(sid)}">Ver skill</button>` : "";
+    $("[data-skill]")?.addEventListener("click", (ev) => guard(() => showSkill(ev.target.dataset.skill), ev.target));
   };
   $("#prompt").oninput = () => { ss.prompt = $("#prompt").value; updStyle(); };
   $("#enh").onchange = () => (ss.enhance = $("#enh").checked);
@@ -495,9 +564,11 @@ function wirePrompt(ss) {
   $("#preview-enh").onclick = (ev) => guard(async () => {
     if (!ss.upload) throw new Error(ss.flf ? "Primero elige los dos fotogramas" : "Primero elige una imagen");
     $("#enhout").innerHTML = '<div class="note small">Mejorando… (la primera vez el modelo tarda en cargar)</div>';
-    const r = await api("/api/enhance", { method: "POST", json: { prompt: $("#prompt").value, engine: engineKey(ss), preset: ss.preset, workflow: ss.flf ? "flf" : "i2v", upload: ss.upload, end_upload: ss.flf ? ss.endUpload : null } });
+    const est = await api("/api/estimate", { method: "POST", json: settingsBody(ss) }).catch(() => null);
+    const r = await api("/api/enhance", { method: "POST", json: { prompt: $("#prompt").value, engine: engineKey(ss), preset: ss.preset, workflow: ss.flf ? "flf" : "i2v", upload: ss.upload, end_upload: ss.flf ? ss.endUpload : null,
+      duration_s: est ? est.duration_s : null, external_audio: !!(ss.audio && ss.audio.on) } });
     const how = { vlm: "mirando la foto", llm: "LLM de texto (sin ver la foto)", plantilla: "plantilla" }[r.info.backend] || r.info.backend;
-    $("#enhout").innerHTML = `<div class="note small"><b>Texto mejorado</b> <span class="faint">(${esc(how)} · ${esc(r.info.style_label || "")})</span><br><span id="enhtext">${esc(r.prompt)}</span>
+    $("#enhout").innerHTML = `<div class="note small"><b>Texto mejorado</b> <span class="faint">(${esc(how)} · skill ${esc(r.info.skill_name || r.info.skill || "")}${r.info.duration_s ? ` · ${fmtNum(r.info.duration_s)} s` : ""})</span><br><span id="enhtext">${esc(r.prompt)}</span>
       <div class="row" style="margin-top:8px"><button class="small primary" id="useenh">Usar este texto</button><span class="faint">Lo pondrá en la casilla para que puedas retocarlo; se enviará tal cual.</span></div></div>`;
     $("#useenh").onclick = () => { $("#prompt").value = r.prompt; ss.prompt = r.prompt; $("#enh").checked = false; ss.enhance = false; $("#enhout").innerHTML = ""; toast("Texto mejorado listo para generar", "ok"); };
   }, ev.target);
@@ -518,6 +589,86 @@ async function uploadImage(file) {
   return api("/api/upload", { method: "POST", form: fd });
 }
 
+
+// ---------- 2.1 · Audio, narración y subtítulos del Estudio ----------
+async function voicesData(force = false) { if (!S.voices || force) S.voices = await api("/api/voices"); return S.voices; }
+
+function audioHtml(ss, vd) {
+  const a = ss.audio, sb = ss.subs;
+  const saved = (vd.voices || []).filter((v) => !v.draft);
+  const ttsOk = vd.models["tts-clone"], sttOk = vd.models["stt-whisper"];
+  return `<h2>5 · Audio y subtítulos <span class="faint small">(opcional)</span></h2>
+    <details class="audiobox" ${a.on || sb.on ? "open" : ""}><summary><b>🔊 Añadir voz, música o subtítulos</b>
+      ${a.on ? '<span class="pill ok">audio</span>' : ""}${sb.on ? ' <span class="pill ok">subtítulos</span>' : ""}</summary>
+    <div class="stack" style="margin-top:10px">
+      <label class="check"><input type="checkbox" id="aon" ${a.on ? "checked" : ""}> <span><b>Añadir audio al vídeo</b> — se monta al terminar la generación, cuando el motor ya ha liberado la memoria.</span></label>
+      <div id="abody" ${a.on ? "" : "hidden"} class="stack">
+        <div class="seg"><button data-asrc="voice" class="${a.source === "voice" ? "on" : ""}">🗣 Narración con una voz</button><button data-asrc="file" class="${a.source === "file" ? "on" : ""}">🎵 Subir un audio</button></div>
+        ${a.source === "voice" ? `
+          ${ttsOk ? "" : '<div class="note warn small">Para narrar hace falta el modelo de voz Qwen3-TTS (≈3 GB). Descárgalo en la pestaña <a href="#/voces">Voces</a>.</div>'}
+          <div><label for="avoice">Voz</label><select id="avoice">${saved.length ? saved.map((v) => `<option value="${esc(v.id)}" ${a.voice === v.id ? "selected" : ""}>${esc(v.name)} · ${v.lang === "es" ? "español" : "inglés"} · ${esc(v.kind)}</option>`).join("") : '<option value="">— No tienes voces guardadas —</option>'}</select>
+            <p class="help">Crea o clona voces en la pestaña <a href="#/voces">Voces</a>: quedan guardadas para todos tus proyectos.</p></div>
+          <div><label for="atext">Texto que leerá la voz</label><textarea id="atext" placeholder="Ej.: Bienvenidos a nuestra clínica. Hoy os enseñamos el resultado de un tratamiento facial, paso a paso.">${esc(a.text || "")}</textarea>
+            <p class="help" id="atextinfo"></p></div>` : `
+          <div class="drop small" id="adrop" tabindex="0" role="button" aria-label="Elegir audio">${a.file ? `<div><b>🎵 ${esc(a.fileName || a.file)}</b><div class="small muted">${fmtNum(a.duration || 0)} s · haz clic para cambiarlo</div><audio controls src="${esc(a.fileUrl)}" style="margin-top:8px;width:100%"></audio></div>` : '<div><b>Arrastra un audio aquí</b><div class="small muted">WAV, MP3, M4A, AAC, FLAC, OGG o AIFF · voz en español o inglés, música…</div></div>'}</div>
+          <input type="file" id="afile" accept="audio/*,.m4a,.aiff,.aif,.caf" hidden>
+          <div><label>Idioma de la voz del audio</label><div class="seg"><button data-alang="es" class="${(a.lang || "es") === "es" ? "on" : ""}">Español</button><button data-alang="en" class="${a.lang === "en" ? "on" : ""}">Inglés</button></div>
+            <p class="help">Solo se usa para transcribir los subtítulos automáticos.</p></div>`}
+        <div class="grid pair">
+          <div><label>Sonido original del vídeo</label><div class="seg"><button data-amode="replace" class="${a.mode === "replace" ? "on" : ""}">Sustituir</button><button data-amode="mix" class="${a.mode === "mix" ? "on" : ""}">Mezclar</button></div>
+            <p class="help">Solo LTX genera sonido. <b>Mezclar</b> lo conserva por debajo y lo baja automáticamente cuando suena tu audio.</p></div>
+          <div><label>Si el audio dura más que el vídeo</label><div class="seg"><button data-afit="extend" class="${a.fit === "extend" ? "on" : ""}">Alargar vídeo</button><button data-afit="cut" class="${a.fit === "cut" ? "on" : ""}">Recortar audio</button></div>
+            <p class="help"><b>Alargar</b> congela el último fotograma hasta que acaba el audio (máx. +60 s). <b>Recortar</b> lo corta con un fundido suave.</p></div></div>
+        <div><label for="avol">Volumen del audio añadido: <b id="avolv">${Math.round((a.volume || 1) * 100)} %</b></label><input type="range" id="avol" min="0.2" max="2" step="0.05" value="${a.volume || 1}">
+          <p class="help">Se normaliza antes a −16 LUFS (nivel habitual en redes y móviles); 100 % = ese nivel.</p></div>
+      </div>
+      <hr style="margin:6px 0">
+      <label class="check"><input type="checkbox" id="son" ${sb.on ? "checked" : ""}> <span><b>Añadir subtítulos</b> — siempre se guarda también el fichero <code>.srt</code>.</span></label>
+      <div id="sbody" ${sb.on ? "" : "hidden"} class="stack">
+        <div class="seg"><button data-ssrc="auto" class="${sb.source === "auto" ? "on" : ""}">Automáticos (del audio)</button><button data-ssrc="text" class="${sb.source === "text" ? "on" : ""}">Escribirlos yo</button></div>
+        ${sb.source === "auto" ? `<p class="help">Se transcribe el audio con marcas de tiempo (Whisper large-v3-turbo${sttOk ? ", instalado ✓" : ", <b>no instalado</b>: descárgalo en <a href=\"#/voces\">Voces</a>"}). Si narras con una voz y no tienes Whisper, se reparte el texto de la narración.</p>`
+          : `<textarea id="stext" placeholder="Escribe el texto; ASCV2 lo divide en líneas de hasta 42 caracteres y lo reparte a lo largo del audio (o del vídeo si no hay audio).">${esc(sb.text || "")}</textarea>`}
+        <label class="check"><input type="checkbox" id="sburn" ${sb.burn ? "checked" : ""}> <span><b>Grabarlos en la imagen</b> (recomendado para Instagram, TikTok, YouTube Shorts: las redes no muestran pistas de subtítulos). Desmarcado: van como pista que se activa en el reproductor.</span></label>
+        <div class="subprev">Así se verán los subtítulos</div>
+      </div>
+    </div></details>`;
+}
+
+function wireAudio(ss, rerender) {
+  const a = ss.audio, sb = ss.subs;
+  $("#aon").onchange = () => { a.on = $("#aon").checked; $("#abody").hidden = !a.on; };
+  $("#son").onchange = () => { sb.on = $("#son").checked; $("#sbody").hidden = !sb.on; };
+  $$("[data-asrc]").forEach((b) => (b.onclick = () => { a.source = b.dataset.asrc; rerender(); }));
+  $$("[data-amode]").forEach((b) => (b.onclick = () => { a.mode = b.dataset.amode; $$("[data-amode]").forEach((x) => x.classList.toggle("on", x === b)); }));
+  $$("[data-afit]").forEach((b) => (b.onclick = () => { a.fit = b.dataset.afit; $$("[data-afit]").forEach((x) => x.classList.toggle("on", x === b)); }));
+  $$("[data-alang]").forEach((b) => (b.onclick = () => { a.lang = b.dataset.alang; $$("[data-alang]").forEach((x) => x.classList.toggle("on", x === b)); }));
+  $$("[data-ssrc]").forEach((b) => (b.onclick = () => { sb.source = b.dataset.ssrc; rerender(); }));
+  $("#avol").oninput = () => { a.volume = +$("#avol").value; $("#avolv").textContent = Math.round(a.volume * 100) + " %"; };
+  $("#sburn").onchange = () => (sb.burn = $("#sburn").checked);
+  $("#stext")?.addEventListener("input", () => (sb.text = $("#stext").value));
+  const vsel = $("#avoice");
+  if (vsel) { if (!a.voice && vsel.value) a.voice = vsel.value; vsel.onchange = () => (a.voice = vsel.value); }
+  const at = $("#atext");
+  if (at) {
+    const info = () => { const w = at.value.trim().split(/\s+/).filter(Boolean).length; $("#atextinfo").textContent = w ? `${w} palabras ≈ ${fmtNum(w / 2.5, 0)} s de narración (a ≈150 palabras por minuto).` : ""; };
+    at.oninput = () => { a.text = at.value; info(); }; info();
+  }
+  if ($("#adrop")) wireDrop($("#adrop"), $("#afile"), (f) => guard(async () => {
+    if (!f) return; const fd = new FormData(); fd.append("file", f);
+    const r = await api("/api/upload-audio", { method: "POST", form: fd });
+    Object.assign(a, { file: r.audio, fileName: r.name, fileUrl: r.url, duration: r.duration_s }); rerender();
+  }));
+}
+
+function saveToHtml(ss) {
+  const pd = S.status.projects_dirs || {};
+  if (!pd.custom) return "";
+  const cur = ss.saveTo || pd.location;
+  return `<div><label>Guardar este proyecto en</label><div class="seg"><button data-saveto="predeterminada" class="${cur === "predeterminada" ? "on" : ""}">Carpeta predeterminada</button>
+    <button data-saveto="propia" class="${cur === "propia" ? "on" : ""}" ${pd.custom_available ? "" : "disabled"}>Mi carpeta</button></div>
+    <p class="help mono">${esc(cur === "propia" ? pd.custom : pd.default)}${pd.custom_available ? "" : " · tu carpeta propia no está disponible ahora (¿disco desconectado?)"}</p></div>`;
+}
+
 async function renderStudio() {
   const st = S.status; const ss = S.studio;
   const engs = Object.entries(st.engines).filter(([, e]) => e.available && e.enabled !== false);
@@ -527,7 +678,7 @@ async function renderStudio() {
       <p>Instala un paquete de modelos desde el <a href="#/modelos">Gestor de modelos</a>.</p></div>`; return;
   }
   if (ss.aspect == null) ss.aspect = st.config.default_aspect || "auto";
-  const cat = await formatsCatalog();
+  const [cat, vd] = await Promise.all([formatsCatalog(), voicesData(true).catch(() => ({ voices: [], models: {} }))]);
   const engOpts = `<option value="">Automático (${esc(st.engines[def[ss.preset]]?.label || def[ss.preset])})</option>` +
     engs.map(([k, e]) => `<option value="${k}" ${ss.engine === k ? "selected" : ""}>${esc(e.label)}${e.model ? " · " + esc(e.model) : ""}</option>`).join("");
   view.innerHTML = `<div class="grid two">
@@ -543,7 +694,11 @@ async function renderStudio() {
         <span class="small muted">${esc(st.presets[ss.preset]?.description || "")}</span></div>
       <div><label for="engine">Motor</label><select id="engine">${engOpts}</select><p class="small muted" id="engineinfo" style="margin:6px 0 0"></p></div>
       ${settingsHtml(ss, cat)}
-      <button class="big primary" id="go">🎬 Generar vídeo</button>
+      ${audioHtml(ss, vd)}
+      ${saveToHtml(ss)}
+      <div class="row"><button class="big primary" id="go" style="flex:1">🎬 Generar vídeo</button>
+        <button class="big" id="enqueue" title="Lo pone en la cola y deja el Estudio libre para preparar el siguiente proyecto">＋ Añadir a la cola</button></div>
+      <p class="help">Los vídeos se crean de uno en uno (comparten la memoria del Mac). Entre uno y otro ASCV2 libera la memoria. Sigue la cola en la pestaña <a href="#/cola">Cola</a>${S.status.queue ? ` · <b>${S.status.queue} en espera</b>` : ""}.</p>
     </section>
     <section class="card stack" id="out"></section></div>`;
 
@@ -555,12 +710,32 @@ async function renderStudio() {
   if (e) $("#engineinfo").textContent = `${e.label}${e.model ? " · " + e.model : ""} · ${e.fps} fps · hasta ${fmtNum(e.controls.frames.max_seconds)} s` +
     ((e.capabilities || []).includes("audio") ? " · con sonido" : "") + ".";
   wireSettings(ss, renderStudio);
-  $("#go").onclick = (ev) => guard(async () => {
+  wireAudio(ss, renderStudio);
+  $$("[data-saveto]").forEach((b) => (b.onclick = () => { ss.saveTo = b.dataset.saveto; renderStudio(); }));
+  const check = () => {
     ss.prompt = $("#prompt").value;
     if (!ss.upload) throw new Error("Primero elige una imagen");
     if (!ss.prompt.trim()) throw new Error("Escribe qué debe pasar en el vídeo");
+    if (ss.audio.on && ss.audio.source === "voice" && (!ss.audio.voice || !(ss.audio.text || "").trim())) throw new Error("Elige una voz y escribe el texto de la narración (o desmarca «Añadir audio»)");
+    if (ss.audio.on && ss.audio.source === "file" && !ss.audio.file) throw new Error("Sube el audio (o desmarca «Añadir audio»)");
+    if (ss.subs.on && ss.subs.source === "text" && !(ss.subs.text || "").trim()) throw new Error("Escribe el texto de los subtítulos");
+  };
+  $("#go").onclick = (ev) => guard(async () => {
+    check();
     const t = await api("/api/generate", { method: "POST", json: settingsBody(ss) });
     ss.task = t.id; ss.result = null; drawOut(ss);
+  }, ev.target);
+  $("#enqueue").onclick = (ev) => guard(async () => {
+    check();
+    const t = await api("/api/generate", { method: "POST", json: settingsBody(ss) });
+    const q = await api("/api/queue");
+    const pos = q.waiting.findIndex((x) => x.id === t.id) + 1;
+    toast(pos ? `Añadido a la cola (posición ${pos}). Prepara el siguiente proyecto.` : "Añadido: empieza ahora mismo.", "ok");
+    // Estudio libre: misma configuración, nueva imagen y nuevo texto
+    Object.assign(ss, { upload: null, uploadUrl: null, prompt: "" });
+    if (ss.audio) ss.audio.text = "";
+    if (ss.subs) ss.subs.text = "";
+    refreshIndicator(); renderStudio();
   }, ev.target);
   drawOut(ss);
 }
@@ -631,7 +806,7 @@ async function drawOut(ss) {
       const p = t.progress || {};
       const pct = p.total ? (100 * p.step) / p.total : 0;
       const el = t.started_at ? (Date.now() / 1000 - t.started_at) : 0;
-      const phase = { env: "Preparando entorno", preprocess: "Preparando imagen", enhance: "Mejorando texto", generate: "Generando", export: "Exportando formatos", done: "Terminado" }[p.phase] || "En cola";
+      const phase = { env: "Preparando entorno", preprocess: "Preparando imagen", enhance: "Mejorando texto", generate: "Generando", audio: "Audio y subtítulos", export: "Exportando formatos", release: "Liberando memoria", done: "Terminado" }[p.phase] || "En cola";
       $("#out").innerHTML = `<h2>${t.state === "error" ? "No se pudo generar" : t.state === "cancelled" ? "Cancelado" : "Generando tu vídeo…"}</h2>
         ${t.state === "error" ? `<div class="note err">${esc(t.error)}</div><div class="log">${esc((t.log || []).slice(-15).join("\n"))}</div>` :
         t.state === "cancelled" ? '<p class="muted">Se ha detenido la generación.</p>' :
@@ -679,7 +854,8 @@ function wireExports(root, onDone) {
 }
 
 function resultHtml(t, cat, { compact = false } = {}) {
-  const job = t.job; const v = `/files/${job}/${t.output.file}`;
+  const job = t.job; const fin = t.final && t.final.file ? t.final : null;
+  const v = `/files/${job}/${fin ? fin.file : t.output.file}`;
   const mem = t.memory || {}; const pr = t.params || {};
   const enh = (t.prompt || {}).enhancer || {};
   const enhTxt = { vlm: "mejorado mirando la foto", llm: "mejorado con LLM de texto", plantilla: "mejorado con plantilla" }[enh.backend];
@@ -690,6 +866,10 @@ function resultHtml(t, cat, { compact = false } = {}) {
       <button data-tofl="${esc(job)}" class="ghost">⇢ Usar como fotograma 1</button>
       <button data-regen="${esc(job)}" class="ghost">Regenerar idéntico</button>
       ${S.status.is_mac ? `<button data-reveal="${esc(job)}" class="ghost">Mostrar en Finder</button>` : ""}</div>
+    ${fin ? `<div class="note small">🔊 ${fin.audio ? (fin.audio.source === "voice" ? `Narración con la voz <b>${esc(fin.audio.voice_name)}</b> (voz sintética)` : `Audio: <b>${esc(fin.audio.name || fin.audio.file)}</b>`) + ` · ${fin.audio.mode === "mix" ? "mezclado" : "sustituye al original"}${fin.audio.video_extended_s ? ` · vídeo alargado ${fmtNum(fin.audio.video_extended_s)} s` : ""}` : ""}
+      ${fin.subtitles ? `${fin.audio ? "<br>" : ""}💬 Subtítulos ${fin.subtitles.burned ? "grabados en la imagen" : "como pista"} · ${fin.subtitles.cues} bloques · <a href="/files/${esc(job)}/${esc(fin.subtitles.file)}" download>⬇ .srt</a> <span class="faint">(${esc(fin.subtitles.method)})</span>` : ""}
+      <br><a href="/files/${esc(job)}/${esc(t.output.file)}" target="_blank">Ver el vídeo original del motor</a></div>` : ""}
+    ${t.final && t.final.error ? `<div class="note warn small">El vídeo está bien, pero no se pudo añadir el audio o los subtítulos: ${esc(t.final.error)}</div>` : ""}
     ${exportsHtml(job, pr.aspect, t.exports, cat)}
     ${(t.export_errors || []).length ? `<div class="note warn small">No se pudieron crear: ${t.export_errors.map((x) => esc(x.id)).join(", ")}.</div>` : ""}
     ${compact ? "" : `<dl class="kv">
@@ -742,11 +922,11 @@ async function drawResult(ss) {
 async function renderProjects() {
   const [list, cat] = await Promise.all([api("/api/projects"), formatsCatalog()]);
   if (!list.length) { view.innerHTML = `<div class="card empty"><div class="big-ico">📁</div><h2>Aún no hay vídeos</h2><p>Genera el primero en el <a href="#/estudio">Estudio</a>.</p></div>`; return; }
-  view.innerHTML = `<div class="row between"><h1>Proyectos</h1><span class="muted small">${list.length} vídeos · ASCV2/projects/</span></div>
+  view.innerHTML = `<div class="row between"><h1>Proyectos</h1><span class="muted small">${list.length} vídeos · ${esc((S.status.projects_dirs || {}).custom ? "carpeta predeterminada y tu carpeta" : "ASCV2/projects/")} · <a href="#/ajustes">cambiar dónde se guardan</a></span></div>
     <div class="grid cards">${list.map((p) => `<article class="card vcard">
       <video src="${esc(p.video_url)}" preload="metadata" controls muted playsinline poster="${esc(p.image_url)}"></video>
       <div class="body stack"><div class="prompt">${esc(p.prompt)}</div>
-        <div class="row small muted">${p.workflow === "flf" ? '<span class="pill accent">fotograma a fotograma</span>' : ""}<span class="pill">${esc(p.engine)}</span><span class="pill">${esc(presetTxt[p.preset] || p.preset)}</span>
+        <div class="row small muted">${p.location === "propia" ? '<span class="pill">📁 mi carpeta</span>' : ""}${p.final && p.final.audio ? '<span class="pill ok">🔊 audio</span>' : ""}${p.subtitles_url ? `<a class="pill ok" href="${esc(p.subtitles_url)}" download>💬 .srt</a>` : ""}${p.workflow === "flf" ? '<span class="pill accent">fotograma a fotograma</span>' : ""}<span class="pill">${esc(p.engine)}</span><span class="pill">${esc(presetTxt[p.preset] || p.preset)}</span>
           <span>${esc(p.size)}</span>${p.duration_s ? `<span>${fmtNum(p.duration_s)} s</span>` : ""}<span>semilla ${esc(p.seed)}</span><span>${secs(p.time_s)}</span>${dotHtml(p.pressure_max || "unknown")}</div>
         <div class="row"><a class="btn small" href="${esc(p.video_url)}" download>⬇ MP4</a><a class="btn small ghost" href="${esc(p.json_url)}" target="_blank">JSON</a>
           <button class="small ghost" data-cont="${esc(p.job)}">↪ Continuar</button><button class="small ghost" data-regen="${esc(p.job)}">Regenerar</button>
@@ -919,39 +1099,206 @@ async function benchReport(b) {
 }
 
 // =====================================================================
-// AYUDA
+// COLA (2.1)
 // =====================================================================
-async function renderHelp() {
-  const st = S.status;
-  view.innerHTML = `<div class="grid two"><section class="card stack"><h1>Ayuda</h1>
-    <h3>Cómo conseguir buenos resultados</h3>
-    <ul><li>Describe <b>sujeto + acción + cámara + luz</b>: «la mujer sonríe y gira la cabeza, la cámara se acerca despacio, luz cálida de atardecer».</li>
-      <li>Pulsa <b>✨ Mejorar ahora y revisar</b>: reescribe tu idea con las instrucciones oficiales del motor elegido (Wan 2.2 prefiere frases cortas sobre el movimiento; LTX, un párrafo con el sonido). Con el modelo de visión instalado, además <b>mira tu foto</b>.</li>
-      <li>Usa <b>Borrador</b> para probar ideas en minutos y <b>Final</b> cuando te guste el resultado. Fija la <b>semilla</b> (Opciones avanzadas) para conservar el movimiento.</li>
-      <li><b>Proporción y redes:</b> elige 9:16 para TikTok, Reels y Shorts; 16:9 para YouTube; 4:5 o 1:1 para el muro de Instagram y Facebook. Marca «MP4 · H.264 · Full HD» en <i>Formatos de salida</i> para subirlo directamente.</li>
-      <li><b>Duración:</b> Wan genera hasta ≈5 s; LTX hasta 20 s (cuanto más largo, más memoria). Para más: «Continuar desde el último fotograma».</li>
-      <li><b>Fotograma a fotograma:</b> sube una foto inicial y otra final de la misma escena y describe qué pasa entre medias (5–20 s, motor LTX).</li></ul>
-    <h3>Qué significa cada opción avanzada</h3>
-    <ul class="small"><li><b>Semilla:</b> el «azar» de la generación. Misma semilla + mismos ajustes = mismo vídeo.</li>
-      <li><b>Pasos:</b> cuántas veces se refina el vídeo. Más = más detalle y más tiempo. FastWan y LTX destilado usan pasos fijos.</li>
-      <li><b>Guía (CFG):</b> cuánto obedece al texto. Alto = literal (puede saturar); bajo = natural (puede ignorar partes).</li>
-      <li><b>Resolución:</b> píxeles del vídeo. Más = más detalle, tiempo y memoria.</li>
-      <li><b>Texto negativo:</b> lo que no quieres ver. Vacío = el oficial del modelo.</li></ul>
-    <h3>Si algo va mal</h3>
-    <ul><li><b>Va muy lento o el Mac se atasca:</b> cierra otras apps, baja resolución o fotogramas, o usa un modelo q4. En el asistente puedes ampliar la memoria para la GPU.</li>
-      <li><b>Error de memoria:</b> el motor se detiene solo; prueba Borrador o LTX con poca RAM.</li>
-      <li><b>Cómo se abre ASCV2:</b> doble clic en «Abrir ASCV2» (ventana de Terminal). Deja esa ventana abierta mientras uses ASCV2; si la cierras, ASCV2 se cierra.</li>
-      <li><b>Se cortó la descarga:</b> Gestor de modelos → Reanudar. Continúa donde lo dejó.</li></ul>
-    <p class="small muted">Documentación completa en <code>ASCV2/app/docs/</code> (Guía de usuario, Arquitectura, Evaluación, Modelos y licencias).</p></section>
-    <section class="card stack"><h2>Sistema</h2><dl class="kv"><dt>Versión</dt><dd>${esc(st.version)}</dd><dt>Carpeta</dt><dd class="mono small">${esc(st.root)}</dd>
-      <dt>Por defecto</dt><dd>Borrador: ${esc(st.config.defaults.draft)} · Final: ${esc(st.config.defaults.final)} <span class="faint">(${esc(st.config.defaults_source)})</span></dd></dl>
+async function renderQueue() {
+  view.innerHTML = `<div class="row between"><h1>Cola de trabajos</h1><a class="btn primary" href="#/estudio">＋ Preparar otro proyecto</a></div>
+    <p class="muted">Los vídeos, voces y pruebas se hacen <b>de uno en uno</b>, porque comparten la memoria del Mac. Entre un trabajo y el siguiente ASCV2 comprueba que el anterior ha terminado y <b>espera a que la memoria se libere</b> (presión verde). Puedes reordenar los que esperan o cancelarlos.</p>
+    <div class="grid two"><section class="card stack"><h2>En marcha</h2><div id="qrun"></div><h2 style="margin-top:14px">En espera</h2><div id="qwait"></div></section>
+    <section class="card stack"><h2>Terminados hace poco</h2><div id="qdone"></div></section></div>`;
+  const kindTxt = (t) => t.kind === "voice" ? "🗣 voz" : t.kind === "generate" ? ((t.meta || {}).workflow === "flf" ? "🎞 fotograma a fotograma" : "🎬 vídeo") : t.kind;
+  const item = (t, i, n) => `<div class="qitem">${i != null ? `<span class="num">${i + 1}</span>` : '<span class="num">▶</span>'}
+      ${(t.meta || {}).image_url ? `<img src="${esc(t.meta.image_url)}" alt="">` : '<span></span>'}
+      <div><b class="small">${esc(kindTxt(t))}</b> · <span class="small">${esc((t.meta || {}).prompt || t.title)}</span>
+        <div class="small faint">${esc((t.meta || {}).engine || "")}${(t.meta || {}).audio ? " · 🔊 audio" : ""}${(t.meta || {}).subtitles ? " · 💬 subtítulos" : ""}${(t.meta || {}).save_to === "propia" ? " · 📁 mi carpeta" : ""}</div>
+        ${t.state === "running" ? `${barHtml(t.progress.total ? (100 * t.progress.step) / t.progress.total : 0, !t.progress.total)}<div class="small muted">${esc(t.message || t.progress.line || "")}</div>` : ""}</div>
+      <div class="row" style="gap:4px">${t.state === "queued" ? `<button class="small ghost" data-mv="first" data-id="${t.id}" ${i === 0 ? "disabled" : ""} title="Poner el primero">⤒</button><button class="small ghost" data-mv="up" data-id="${t.id}" ${i === 0 ? "disabled" : ""} title="Subir">↑</button><button class="small ghost" data-mv="down" data-id="${t.id}" ${i === n - 1 ? "disabled" : ""} title="Bajar">↓</button>` : ""}
+        <button class="small danger" data-qcancel="${t.id}">Cancelar</button></div></div>`;
+  const draw = (q) => {
+    if (!$("#qrun")) return false;
+    $("#qrun").innerHTML = q.running.map((t) => item(t, null)).join("") || '<p class="muted">Nada en marcha.</p>';
+    $("#qwait").innerHTML = q.waiting.map((t, i) => item(t, i, q.waiting.length)).join("") || '<p class="muted">No hay trabajos esperando. Desde el Estudio pulsa <b>＋ Añadir a la cola</b> para encadenar proyectos.</p>';
+    $("#qdone").innerHTML = q.recent.map((t) => `<div class="qitem" style="grid-template-columns:72px 1fr auto">${(t.meta || {}).image_url ? `<img src="${esc(t.meta.image_url)}" alt="">` : "<span></span>"}
+      <div class="small"><b>${esc(kindTxt(t))}</b> · ${esc((t.meta || {}).prompt || t.title)}<div class="faint">${t.state === "done" ? "✓ terminado" : t.state === "error" ? "✗ " + esc(t.error || "error") : "cancelado"} · ${secs((t.finished_at || 0) - (t.started_at || t.finished_at || 0))}</div></div>
+      ${t.kind === "generate" && t.state === "done" ? '<a class="btn small" href="#/proyectos">Ver</a>' : "<span></span>"}</div>`).join("") || '<p class="muted">Todavía nada.</p>';
+    $$("[data-mv]").forEach((b) => (b.onclick = () => guard(async () => draw(await api(`/api/queue/${b.dataset.id}/move`, { method: "POST", json: { where: b.dataset.mv } }))), b));
+    $$("[data-qcancel]").forEach((b) => (b.onclick = () => { if (confirm("¿Cancelar este trabajo?")) guard(async () => { await api(`/api/tasks/${b.dataset.qcancel}/cancel`, { method: "POST" }); draw(await api("/api/queue")); refreshIndicator(); }, b); }));
+    return true;
+  };
+  const loop = async () => { const q = await api("/api/queue").catch(() => null); if (q && draw(q)) pollers.set("queue", setTimeout(loop, 1500)); };
+  await loop();
+}
+
+// =====================================================================
+// VOCES (2.1)
+// =====================================================================
+const VZ = { rec: null, chunks: [], blob: null, task: null };
+async function renderVoices() {
+  const vd = await voicesData(true);
+  const m = vd.models;
+  const saved = vd.voices.filter((v) => !v.draft), drafts = vd.voices.filter((v) => v.draft);
+  const need = ["tts-clone", "tts-design", "stt-whisper"].filter((x) => !m[x]);
+  const card = (v) => `<div class="voice ${v.draft ? "sel" : ""}"><div class="row between"><b>${esc(v.name)}</b><span class="pill">${v.lang === "es" ? "ES" : "EN"} · ${esc(v.gender || "—")}</span></div>
+      <div class="small muted">${esc(v.kind)}${v.ref_seconds ? ` · referencia de ${fmtNum(v.ref_seconds)} s` : ""}${v.draft ? " · <b>sin guardar</b>" : ""}</div>
+      <audio controls preload="none" src="${esc(v.preview_url || v.ref_url)}"></audio>
+      <div class="small faint" title="${esc(v.ref_text)}">«${esc((v.ref_text || "").slice(0, 90))}${(v.ref_text || "").length > 90 ? "…" : ""}»</div>
+      <div class="row" style="gap:6px">${v.draft ? `<button class="small primary" data-keep="${v.id}">Guardar</button><button class="small" data-redo="${esc(v.preset || "")}" data-rid="${v.id}">↻ Volver a crear</button><button class="small ghost" data-vdel="${v.id}">Descartar</button>`
+        : `<button class="small" data-try="${v.id}" ${m["tts-clone"] ? "" : "disabled"}>▶ Probar con un texto</button><button class="small ghost" data-ren="${v.id}">Renombrar</button><button class="small danger" data-vdel="${v.id}">Borrar</button>`}</div></div>`;
+  view.innerHTML = `<h1>Voces</h1>
+    <p class="muted">Clona tu voz (o la de alguien que te dé permiso) o crea voces predefinidas en <b>español de España</b> e <b>inglés</b>, masculinas y femeninas. Quedan guardadas en <code>ASCV2/voces/</code> y puedes usarlas para narrar cualquier proyecto del <a href="#/estudio">Estudio</a>. Todo se hace en tu Mac, sin enviar audio a internet.</p>
+    ${need.length ? `<div class="note warn"><b>Modelos de voz pendientes:</b> ${need.map((x) => ({ "tts-clone": "Qwen3-TTS Base (clonar y narrar, 3,1 GB)", "tts-design": "Qwen3-TTS VoiceDesign (voces predefinidas, 3,1 GB)", "stt-whisper": "Whisper large-v3-turbo (transcripción y subtítulos, 1,6 GB)" }[x])).join(" · ")}
+      <div class="row" style="margin-top:8px"><button class="primary" id="dlvoices">Descargar ${need.length === 3 ? "los 3 modelos (≈7,8 GB)" : "lo que falta"}</button><span class="small muted">Licencias Apache-2.0 (Qwen3-TTS) y MIT (Whisper): uso comercial permitido. Se descargan una vez.</span></div></div>` : ""}
+    <div id="vtask"></div>
+    <div class="grid two">
+      <section class="card stack"><h2>Mis voces</h2>
+        ${drafts.length ? `<div class="note small">Voces recién creadas: escúchalas y pulsa <b>Guardar</b> o <b>↻ Volver a crear</b> (cada creación sale un poco distinta).</div><div class="voices">${drafts.map(card).join("")}</div>` : ""}
+        ${saved.length ? `<div class="voices">${saved.map(card).join("")}</div>` : '<p class="muted">Aún no tienes voces guardadas.</p>'}</section>
+      <section class="card stack"><h2>Clonar una voz</h2>
+        <p class="small muted">Graba o sube <b>8–15 s</b> de una sola persona hablando con naturalidad, sin música ni eco. Mínimo 3 s; se usan hasta 20 s.</p>
+        <div class="grid pair"><div><label>Nombre</label><input id="cname" placeholder="Ej.: Mi voz" maxlength="60"></div>
+          <div><label>Idioma</label><select id="clang"><option value="es">Español</option><option value="en">Inglés</option></select></div></div>
+        <div><label>Género (para organizarlas)</label><select id="cgender"><option value="">—</option><option>femenina</option><option>masculina</option></select></div>
+        <div class="row"><button id="recbtn" class="rec"><span class="dot" id="recdot"></span> <span id="reclbl">Grabar con el micrófono</span></button><span class="small muted">o</span>
+          <button class="ghost" id="cpick">Subir un audio…</button><input type="file" id="cfile" accept="audio/*,.m4a,.aiff" hidden><span class="small" id="csrc"></span></div>
+        <div id="cprev"></div>
+        <div><label>Lo que se dice en la grabación <span class="faint">(opcional si tienes Whisper: se transcribe solo)</span></label><textarea id="ctext" placeholder="Escribe exactamente lo que dices en la grabación"></textarea>
+          <p class="help">Lee por ejemplo: «Hola, me llamo… Hoy os voy a enseñar cómo una foto se convierte en vídeo. Es más fácil de lo que parece, ya veréis.»</p></div>
+        <label class="check"><input type="checkbox" id="cconsent"> <span>Confirmo que es mi voz o que tengo <b>permiso expreso</b> de la persona. Entiendo que el audio generado es una <b>voz sintética</b> y que debo indicarlo al publicarlo (Reglamento europeo de IA, art. 50).</span></label>
+        <button class="primary" id="cgo" ${m["tts-clone"] ? "" : "disabled"}>Clonar y guardar la voz</button></section></div>
+    <section class="card stack" style="margin-top:18px"><h2>Voces predefinidas</h2>
+      <p class="small muted">Se crean en tu Mac con Qwen3-TTS VoiceDesign a partir de una descripción (edad, género, acento, timbre). Escucha, vuelve a crearla si quieres otra variante y pulsa <b>Guardar</b>. ${m["tts-design"] ? "" : "<b>Necesitas el modelo VoiceDesign.</b>"}</p>
+      <div class="voices">${vd.presets.map((p) => `<div class="voice"><div class="row between"><b>${esc(p.name)}</b><span class="pill">${p.lang === "es" ? "ES" : "EN"} · ${esc(p.gender)}</span></div>
+        <div class="small muted">${esc(p.accent)} · ${esc(p.age)} años</div><div class="small">${esc(p.use)}</div>
+        <button class="small" data-design="${esc(p.id)}" ${m["tts-design"] ? "" : "disabled"}>Crear esta voz</button></div>`).join("")}</div>
+      <details><summary><b>Diseñar una voz a medida</b></summary><div class="stack" style="margin-top:10px">
+        <div class="grid pair"><div><label>Nombre</label><input id="dname" maxlength="60" placeholder="Ej.: Presentadora"></div><div><label>Idioma</label><select id="dlang"><option value="es">Español</option><option value="en">Inglés</option></select></div></div>
+        <div><label>Descripción de la voz (mejor en inglés)</label><textarea id="dinst" placeholder="A calm female voice in her forties, native Castilian Spanish speaker from Spain, low pitch, warm and slow, like a spa presenter."></textarea></div>
+        <button id="dgo" ${m["tts-design"] ? "" : "disabled"}>Crear</button></div></details></section>`;
+
+  const runTask = (t, okMsg) => {
+    $("#vtask").innerHTML = `<div class="note">⏳ ${esc(t.title)}… <span id="vtmsg" class="small muted"></span>${barHtml(0, true)}</div>`;
+    pollTask(t.id, (x) => {
+      if (!$("#vtask")) return;
+      $("#vtmsg") && ($("#vtmsg").textContent = x.message || (x.state === "queued" ? "esperando en la cola" : ""));
+      if (x.state === "done") { toast(okMsg, "ok"); renderVoices(); }
+      if (x.state === "error") $("#vtask").innerHTML = `<div class="note err">${esc(x.error)}</div>`;
+    });
+  };
+  $("#dlvoices")?.addEventListener("click", (ev) => guard(async () => { await api("/api/models/download", { method: "POST", json: { ids: need } }); toast("Descarga iniciada: síguela en el Gestor de modelos", "ok"); ev.target.disabled = true; }, ev.target));
+  $$("[data-design]").forEach((b) => (b.onclick = () => guard(async () => runTask(await api("/api/voices/design", { method: "POST", json: { preset: b.dataset.design } }), "Voz creada: escúchala y guárdala"), b)));
+  $$("[data-redo]").forEach((b) => (b.onclick = () => guard(async () => {
+    const v = vd.voices.find((x) => x.id === b.dataset.rid);
+    const body = b.dataset.redo ? { preset: b.dataset.redo, replace: v.id } : { instruct: v.instruct, name: v.name, lang: v.lang, gender: v.gender, replace: v.id };
+    runTask(await api("/api/voices/design", { method: "POST", json: body }), "Nueva variante lista");
+  }, b)));
+  $$("[data-keep]").forEach((b) => (b.onclick = () => guard(async () => { await api(`/api/voices/${b.dataset.keep}/keep`, { method: "POST" }); toast("Voz guardada", "ok"); renderVoices(); }, b)));
+  $$("[data-vdel]").forEach((b) => (b.onclick = () => { if (confirm("¿Borrar esta voz?")) guard(async () => { await api(`/api/voices/${b.dataset.vdel}`, { method: "DELETE" }); renderVoices(); }, b); }));
+  $$("[data-ren]").forEach((b) => (b.onclick = () => { const n = prompt("Nuevo nombre"); if (n) guard(async () => { await api(`/api/voices/${b.dataset.ren}/rename`, { method: "POST", json: { name: n } }); renderVoices(); }, b); }));
+  $$("[data-try]").forEach((b) => (b.onclick = () => { const txt = prompt("Texto de prueba", "Hola, esta es una prueba de mi voz para los vídeos de la clínica."); if (txt) guard(async () => runTask(await api(`/api/voices/${b.dataset.try}/preview`, { method: "POST", json: { text: txt } }), "Prueba lista: pulsa ▶ en la tarjeta"), b); }));
+  $("#dgo")?.addEventListener("click", (ev) => guard(async () => {
+    if (!$("#dinst").value.trim()) throw new Error("Describe la voz");
+    runTask(await api("/api/voices/design", { method: "POST", json: { instruct: $("#dinst").value, name: $("#dname").value || "Voz a medida", lang: $("#dlang").value } }), "Voz creada: escúchala y guárdala");
+  }, ev.target));
+  // origen de la grabación: micrófono o fichero
+  const setSrc = (blob, name) => { VZ.blob = blob; VZ.name = name; $("#csrc").textContent = name; $("#cprev").innerHTML = `<audio controls src="${URL.createObjectURL(blob)}" style="width:100%"></audio>`; };
+  $("#cpick").onclick = () => $("#cfile").click();
+  $("#cfile").onchange = () => { const f = $("#cfile").files[0]; if (f) setSrc(f, f.name); };
+  $("#recbtn").onclick = () => guard(async () => {
+    if (VZ.rec && VZ.rec.state === "recording") { VZ.rec.stop(); return; }
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error("Este navegador no permite grabar: sube un audio");
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    VZ.chunks = []; VZ.rec = new MediaRecorder(stream);
+    VZ.rec.ondataavailable = (e) => VZ.chunks.push(e.data);
+    VZ.rec.onstop = () => { stream.getTracks().forEach((t) => t.stop()); const type = VZ.rec.mimeType || "audio/webm"; setSrc(new Blob(VZ.chunks, { type }), `grabacion.${type.includes("mp4") ? "m4a" : "webm"}`); $("#recdot").classList.remove("on"); $("#reclbl").textContent = "Grabar de nuevo"; clearTimeout(VZ.t); };
+    VZ.rec.start(); $("#recdot").classList.add("on"); $("#reclbl").textContent = "Detener (máx. 20 s)";
+    VZ.t = setTimeout(() => VZ.rec.state === "recording" && VZ.rec.stop(), 20000);
+  });
+  $("#cgo").onclick = (ev) => guard(async () => {
+    if (!VZ.blob) throw new Error("Graba o sube primero un audio");
+    if (!$("#cconsent").checked) throw new Error("Confirma que tienes permiso para clonar esta voz");
+    const fd = new FormData();
+    fd.append("file", VZ.blob, VZ.name || "grabacion.webm"); fd.append("name", $("#cname").value || "Mi voz");
+    fd.append("lang", $("#clang").value); fd.append("gender", $("#cgender").value); fd.append("ref_text", $("#ctext").value); fd.append("consent", "1");
+    runTask(await api("/api/voices/clone", { method: "POST", form: fd }), "Voz clonada y guardada");
+    VZ.blob = null;
+  }, ev.target);
+}
+
+// =====================================================================
+// AJUSTES (2.1): carpeta de proyectos, preferencias, actualizar y cerrar
+// =====================================================================
+async function renderSettings() {
+  const st = S.status; const pd = await api("/api/settings/projects");
+  view.innerHTML = `<h1>Ajustes</h1><div class="grid two">
+    <section class="card stack"><h2>📁 Dónde se guardan los proyectos</h2>
+      <div class="seg"><button data-loc="predeterminada" class="${pd.location === "predeterminada" ? "on" : ""}">Carpeta predeterminada</button><button data-loc="propia" class="${pd.location === "propia" ? "on" : ""}" ${pd.custom ? "" : "disabled"}>Mi carpeta</button></div>
+      <dl class="kv"><dt>Predeterminada</dt><dd class="mono small">${esc(pd.default)}</dd>
+        <dt>Mi carpeta</dt><dd class="mono small">${pd.custom ? esc(pd.custom) + (pd.custom_available ? ' <span class="pill ok">disponible</span>' : ' <span class="pill warn">no disponible</span>') : '<span class="faint">sin elegir</span>'}</dd></dl>
+      <div class="row">${st.is_mac ? '<button id="pickdir">Elegir carpeta…</button>' : ""}<input id="dirpath" placeholder="/Volumes/Proyectos/Videos" style="max-width:340px" value="${esc(pd.custom || "")}"><button id="savedir">Usar esta carpeta</button>
+        ${pd.custom ? '<button class="ghost" id="cleardir">Quitar</button>' : ""}</div>
+      <p class="help">La ubicación elegida es la que usa el Estudio por defecto; en cada proyecto puedes cambiarla (“Guardar este proyecto en”). Los vídeos ya creados no se mueven: la pestaña Proyectos muestra los de las dos carpetas. Si tu carpeta está en otro disco y lo desconectas, ASCV2 te avisa en vez de guardar en otro sitio.</p></section>
+    <section class="card stack"><h2>⬆ Actualizar ASCV2</h2>
+      <p>Versión instalada: <b>${esc(st.version)}</b></p>
+      <p class="small muted">Descarga el ZIP de la nueva versión (de Drive o GitHub) y elígelo aquí. ASCV2 comprueba que es una versión correcta y más nueva, la prepara y, al pulsar <b>Instalar</b>, se cierra, se actualiza solo conservando modelos, proyectos, voces y ajustes, y se vuelve a abrir.</p>
+      <div class="row"><button class="primary" id="updpick">Elegir el ZIP…</button><input type="file" id="updfile" accept=".zip,application/zip" hidden><span id="updmsg" class="small"></span></div>
+      <div id="updinfo"></div></section>
+    <section class="card stack"><h2>Preferencias</h2>
+      <dl class="kv"><dt>Carpeta de ASCV2</dt><dd class="mono small">${esc(st.root)}</dd>
+        <dt>Motores por defecto</dt><dd>Borrador: ${esc(st.config.defaults.draft)} · Final: ${esc(st.config.defaults.final)} <span class="faint">(${esc(st.config.defaults_source)})</span></dd></dl>
       <div><label>Semilla</label><select id="seedpol"><option value="random" ${st.config.seed_policy === "random" ? "selected" : ""}>Aleatoria en cada vídeo</option><option value="fixed" ${st.config.seed_policy === "fixed" ? "selected" : ""}>Fija</option></select></div>
       <div><label>Semilla fija</label><input type="number" id="fixedseed" value="${esc(st.config.fixed_seed)}"></div>
-      <button id="savecfg">Guardar preferencias</button>
-      <hr><div class="note warn">Antes de desconectar el disco, cierra ASCV2 y expúlsalo desde el Finder.</div>
-      <button class="danger" id="quit">Cerrar ASCV2</button></section></div>`;
-  $("#savecfg").onclick = (ev) => guard(async () => { await api("/api/config", { method: "POST", json: { seed_policy: $("#seedpol").value, fixed_seed: +$("#fixedseed").value } }); toast("Guardado", "ok"); }, ev.target);
-  $("#quit").onclick = () => { if (confirm("¿Cerrar ASCV2? Se detendrán las tareas en curso.")) api("/api/shutdown", { method: "POST" }).finally(() => { document.body.innerHTML = '<div class="view"><div class="card empty"><h2>ASCV2 se ha cerrado</h2><p>Ya puedes cerrar la ventana de Terminal y expulsar el disco. Para volver, doble clic en «Abrir ASCV2».</p></div></div>'; }); };
+      <label class="check"><input type="checkbox" id="enhdef" ${st.config.prompt_enhance ? "checked" : ""}> <span>Mejorar el texto al generar (por defecto)</span></label>
+      <button id="savecfg">Guardar preferencias</button></section>
+    <section class="card stack"><h2>Cerrar</h2>
+      <div class="note warn">Antes de desconectar el disco, cierra ASCV2 y expúlsalo desde el Finder.</div>
+      <button class="danger" id="quit">Cerrar ASCV2</button>
+      <p class="small muted">Para volver a abrirlo: icono <b>ASCV2</b> del Dock, Launchpad o Aplicaciones.</p></section></div>`;
+  const setDir = (body) => guard(async () => { await api("/api/settings/projects", { method: "POST", json: body }); toast("Guardado", "ok"); await refreshStatus(); renderSettings(); });
+  $$("[data-loc]").forEach((b) => (b.onclick = () => setDir({ location: b.dataset.loc })));
+  $("#savedir").onclick = () => setDir({ custom: $("#dirpath").value.trim(), location: "propia" });
+  $("#cleardir")?.addEventListener("click", () => setDir({ custom: "" }));
+  $("#pickdir")?.addEventListener("click", (ev) => guard(async () => { const r = await api("/api/settings/choose-folder", { method: "POST" }); if (r.path) { $("#dirpath").value = r.path; setDir({ custom: r.path, location: "propia" }); } }, ev.target));
+  $("#savecfg").onclick = (ev) => guard(async () => { await api("/api/config", { method: "POST", json: { seed_policy: $("#seedpol").value, fixed_seed: +$("#fixedseed").value, prompt_enhance: $("#enhdef").checked } }); toast("Guardado", "ok"); }, ev.target);
+  $("#updpick").onclick = () => $("#updfile").click();
+  $("#updfile").onchange = () => guard(async () => {
+    const f = $("#updfile").files[0]; if (!f) return;
+    $("#updmsg").textContent = "Comprobando el ZIP…";
+    const fd = new FormData(); fd.append("file", f);
+    try {
+      const r = await api("/api/update/upload", { method: "POST", form: fd });
+      $("#updmsg").textContent = "";
+      $("#updinfo").innerHTML = `<div class="note ${r.newer ? "" : "warn"}">${r.newer ? `✓ ZIP correcto: versión <b>${esc(r.version)}</b> (tienes la ${esc(r.current)}).` : `Este ZIP es de la <b>misma versión</b> (${esc(r.version)}): instalarlo repara la instalación.`}
+        <div class="row" style="margin-top:10px"><button class="primary" id="updgo">${r.newer ? "Instalar la versión " + esc(r.version) : "Reparar"}</button><span class="small muted">Se abrirá una ventana de Terminal con el progreso. No la cierres hasta que termine.</span></div></div>`;
+      $("#updgo").onclick = (ev) => guard(async () => {
+        if (!confirm("ASCV2 se cerrará, se actualizará y se volverá a abrir. ¿Continuar?")) return;
+        const a = await api("/api/update/apply", { method: "POST" });
+        document.body.innerHTML = `<div class="view"><div class="card empty"><h2>Actualizando ASCV2 a la versión ${esc(a.version || "")}…</h2>
+          <p>${a.opened ? "Sigue el progreso en la ventana de Terminal que se acaba de abrir." : "Abre en el Finder <code>" + esc(a.script) + "</code> para terminar."} Cuando termine, ASCV2 se abrirá solo en una pestaña nueva y podrás cerrar esta.</p></div></div>`;
+      }, ev.target);
+    } catch (e) { $("#updmsg").textContent = ""; $("#updinfo").innerHTML = `<div class="note err">${esc(e.message)}</div>`; }
+    $("#updfile").value = "";
+  });
+  $("#quit").onclick = () => { if (confirm("¿Cerrar ASCV2? Se detendrán las tareas en curso.")) api("/api/shutdown", { method: "POST" }).finally(() => { document.body.innerHTML = '<div class="view"><div class="card empty"><h2>ASCV2 se ha cerrado</h2><p>Ya puedes cerrar la ventana de Terminal y expulsar el disco. Para volver, pulsa el icono ASCV2.</p></div></div>'; }); };
+}
+
+// =====================================================================
+// AYUDA (2.1): una sección por herramienta, extensa e ilustrada
+// =====================================================================
+const HELP = { idx: null };
+async function renderHelp() {
+  if (!HELP.idx) HELP.idx = (await api("/api/help")).sections || [];
+  const parts = location.hash.replace(/^#\//, "").split("/");
+  const sid = HELP.idx.some((x) => x.id === parts[1]) ? parts[1] : (HELP.idx[0] || {}).id;
+  const sec = sid ? await api(`/api/help/${sid}`) : { markdown: "# Ayuda\n\nNo se encontró la ayuda." };
+  const html = md(sec.markdown);
+  const toc = [...sec.markdown.matchAll(/^##\s+(.+)$/gm)].map((m) => m[1]);
+  const slug = (t) => "h-" + t.toLowerCase().normalize("NFD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-");
+  view.innerHTML = `<div class="helpwrap"><nav class="helpnav card flat" aria-label="Herramientas">${HELP.idx.map((x) => `<a href="#/ayuda/${esc(x.id)}" class="${x.id === sid ? "on" : ""}">${esc(x.icon || "")} ${esc(x.title)}</a>
+      ${x.id === sid && toc.length ? `<div class="toc">${toc.map((t) => `<a href="javascript:void 0" data-goto="${esc(slug(t))}">${esc(t.replace(/[*`]/g, ""))}</a>`).join("")}</div>` : ""}`).join("")}
+      <div class="small faint" style="padding:8px 12px">ASCV2 ${esc(S.status.version)} · <a href="#/ajustes">Ajustes</a></div></nav>
+    <article class="card mdbody">${html}</article></div>`;
+  $$("[data-goto]").forEach((a) => (a.onclick = () => document.getElementById(a.dataset.goto)?.scrollIntoView({ behavior: "smooth", block: "start" })));
+  window.scrollTo(0, 0);
 }
 
 router();

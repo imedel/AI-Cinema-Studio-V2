@@ -1,7 +1,10 @@
 """Tareas en segundo plano para la interfaz web.
 
-Dos colas: ``gpu`` (generaciones, pruebas, conversiones, métricas: una cada vez,
-porque comparten la memoria unificada) e ``io`` (descargas y entornos).
+Tres colas: ``gpu`` (generaciones, voces, pruebas, conversiones, métricas: una cada vez,
+porque comparten la memoria unificada), ``io`` (descargas y entornos) y ``cpu`` (exportaciones).
+
+2.1: las colas son listas ordenadas: los trabajos que aún esperan se pueden subir, bajar o poner
+los primeros desde la pestaña «Cola» (el que está en marcha no se interrumpe).
 """
 
 from __future__ import annotations
@@ -9,7 +12,6 @@ from __future__ import annotations
 import collections
 import copy
 import itertools
-import queue
 import threading
 import time
 import traceback
@@ -77,19 +79,44 @@ class Task:
 class TaskManager:
     def __init__(self) -> None:
         self._tasks: dict[str, Task] = {}
-        self._queues = {"gpu": queue.Queue(), "io": queue.Queue(), "cpu": queue.Queue()}  # cpu: exportaciones
+        self._queues: dict[str, list[Task]] = {"gpu": [], "io": [], "cpu": []}  # cpu: exportaciones
+        self._cv = threading.Condition(threading.RLock())
         self._ids = itertools.count(1)
         self._lock = threading.RLock()
-        for lane, q in self._queues.items():
-            threading.Thread(target=self._worker, args=(q,), name=f"ascv2-{lane}", daemon=True).start()
+        for lane in self._queues:
+            threading.Thread(target=self._worker, args=(lane,), name=f"ascv2-{lane}", daemon=True).start()
 
     def submit(self, kind: str, title: str, fn: TaskFn, lane: str = "gpu", meta: dict | None = None) -> Task:
         with self._lock:
             tid = f"{kind}-{next(self._ids)}-{int(time.time())}"
             t = Task(id=tid, kind=kind, title=title, lane=lane, fn=fn, meta=dict(meta or {}))
             self._tasks[tid] = t
-        self._queues[lane].put(t)
+        with self._cv:
+            self._queues[lane].append(t)
+            self._cv.notify_all()
         return t
+
+    def pending(self, lane: str = "gpu") -> list[Task]:
+        """Trabajos que esperan en una cola, en el orden en que se ejecutarán."""
+        with self._cv:
+            return [t for t in self._queues[lane] if t.state == "queued"]
+
+    def move(self, tid: str, where: str) -> bool:
+        """Reordena un trabajo en espera: ``up`` | ``down`` | ``first`` | ``last``."""
+        with self._cv:
+            for q in self._queues.values():
+                if any(t.id == tid for t in q):
+                    waiting = [t for t in q if t.state == "queued"]
+                    t = next(x for x in q if x.id == tid)
+                    if t.state != "queued":
+                        return False
+                    i = waiting.index(t)
+                    j = {"up": i - 1, "down": i + 1, "first": 0, "last": len(waiting) - 1}.get(where, i)
+                    j = max(0, min(j, len(waiting) - 1))
+                    waiting.insert(j, waiting.pop(i))
+                    q[:] = waiting
+                    return True
+        return False
 
     def get(self, tid: str) -> Task | None:
         return self._tasks.get(tid)
@@ -113,9 +140,13 @@ class TaskManager:
             t.finished_at = time.time()
         return True
 
-    def _worker(self, q: queue.Queue) -> None:
+    def _worker(self, lane: str) -> None:
+        q = self._queues[lane]
         while True:
-            t: Task = q.get()
+            with self._cv:
+                while not q:
+                    self._cv.wait()
+                t: Task = q.pop(0)
             if t.state == "cancelled":
                 continue
             t.state = "running"

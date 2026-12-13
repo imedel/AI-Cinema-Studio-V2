@@ -17,3 +17,11 @@ visión y lenguaje; ASCV2 hace lo mismo en local con **Qwen3-VL-4B-Instruct (MLX
 (`prompt-vlm` en el Gestor de modelos). Si no está instalado, usa el LLM de texto `prompt-llm`
 (sin ver la foto) y, si tampoco está, una plantilla por motor. La decodificación es voraz
 (temperatura 0): el mismo texto y la misma foto dan siempre el mismo resultado.
+
+## 2.1 · Skills por motor
+
+Desde la versión 2.1 estas instrucciones oficiales son la **base** de una *skill* por motor
+(`app/skills/<id>/SKILL.md`). La skill añade la longitud ideal, la política de cámara, el número de
+acciones según la duración del vídeo, si se permiten diálogos (no, cuando el vídeo llevará audio
+externo) y ejemplos, con su fundamento y fuentes. Ver `app/skills/README.md`.
+

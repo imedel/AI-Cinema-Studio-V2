@@ -75,9 +75,9 @@ def cmd_animate(a) -> int:
     except GenerationError as e:
         print(f"\n✗ {e}", file=sys.stderr)
         return 1
-    from ascv2.paths import get_paths
+    from ascv2 import projects_dirs
 
-    job = get_paths().projects / t["job"]
+    job = projects_dirs.job_dir(t["job"])
     print(f"\n✓ Vídeo: {job / t['output']['file']}")
     print(f"  Trazabilidad: {job / 'video.json'}")
     print(f"  Motor {t['engine']} · {t['params']['width']}x{t['params']['height']} · {t['params']['frames']} frames · "

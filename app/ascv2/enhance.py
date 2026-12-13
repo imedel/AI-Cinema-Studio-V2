@@ -1,24 +1,26 @@
-"""Mejora automática del texto, adaptada al motor elegido (ASCV2 2.0).
+"""Mejora automática del texto con *skills* específicas de cada motor (ASCV2 2.1).
 
 Cada modelo de vídeo se entrenó con descripciones de un estilo concreto y rinde mejor
-si el prompt se parece a ellas, así que ASCV2 usa las instrucciones oficiales de cada
-uno (carpeta ``app/prompts``, ver su README con procedencia y licencias):
+si el prompt se parece a ellas. ASCV2 combina dos capas:
 
-* **Wan 2.2** (FastWan, 5B, A14B): ``I2V_A14B_EN_SYS_PROMPT`` de Wan-Video/Wan2.2 —
-  inglés, ≤ 100 palabras, solo lo dinámico (acción del sujeto y movimientos de cámara),
-  sin describir lo que ya se ve en la foto.
-* **LTX-2.3 / LTX-2.5**: instrucciones del mejorador de LTX (ltx-2-mlx) — un párrafo
-  cronológico en presente continuo, con capa de **sonido** integrada, sin inventar
-  movimientos de cámara; LTX-2.5 (Gemma 4) espera descripciones largas (150–220 palabras).
-* **Fotograma a fotograma** (Fase 2): instrucciones propias de ASCV2 con las mismas reglas,
-  que narran la transición del fotograma 1 al 2.
+1. Las **instrucciones oficiales** de cada motor (carpeta ``app/prompts``, ver su README
+   con procedencia y licencias): Wan2.2 (``I2V_A14B_EN_SYS_PROMPT``) y LTX-2.3/2.5 (ltx-2-mlx).
+2. Una **skill** por motor (``app/skills/<id>/SKILL.md``) con lo que distingue a cada uno:
+   FastWan (3 pasos sin CFG → una acción y una cámara, 40–70 palabras), Wan 5B
+   (movimiento + cámara, 50–100), Wan A14B (MoE: trayectoria global antes que detalle),
+   LTX-2.3 (párrafo con sonido, cámara solo si se pide, ≤ 200), LTX-2.5 (150–220 palabras,
+   plano/cámara/punto de vista explícitos) y Fotograma a fotograma (transición entre dos
+   imágenes). Cada skill documenta su fundamento y fuentes.
+
+A esas instrucciones se añaden la **duración** del clip (cuántas acciones caben y cuántas
+palabras de diálogo) y si el vídeo llevará **audio externo** del Estudio (sin diálogos).
 
 Tres vías, de mejor a peor (``auto`` elige la mejor instalada; nunca bloquea la generación):
 
 1. ``vlm``: Qwen3-VL-4B (MLX, 4 bits) **mirando la foto**, como hacen los mejoradores
    oficiales de Wan2.2 y LTX (ambos trabajan con la imagen).
 2. ``llm``: Qwen3-4B de texto (sin ver la foto).
-3. ``plantilla``: reglas sin modelo, con la estructura preferida por cada motor.
+3. ``plantilla``: reglas sin modelo, con la longitud y la política de cámara de la skill.
 
 Decodificación voraz (temperatura 0): mismo texto + misma foto → mismo resultado.
 """
@@ -59,23 +61,12 @@ ACTION_TERMS = [
     (r"humo|niebla", "smoke is drifting slowly"),
 ]
 
-# Vías y estilos
+# Vías y skills
 BACKENDS = ("auto", "vlm", "llm", "plantilla")
-STYLE_FILES = {
-    "wan": "wan_i2v.txt",
-    "wan_vacio": "wan_i2v_vacio.txt",
-    "ltx23": "ltx23_i2v.txt",
-    "ltx25": "ltx25_i2v.txt",
-    "flf": "flf.txt",
-}
-MAX_TOKENS = {"wan": 200, "wan_vacio": 200, "ltx23": 320, "ltx25": 420, "flf": 320}
-STYLE_LABELS = {
-    "wan": "Wan 2.2 (oficial): inglés, ≤ 100 palabras, solo movimiento y cámara",
-    "wan_vacio": "Wan 2.2 (oficial, sin texto): imagina el movimiento a partir de la foto",
-    "ltx23": "LTX-2.3 (oficial): párrafo cronológico con sonido, sin inventar cámara",
-    "ltx25": "LTX-2.5 (oficial): descripción audiovisual larga y detallada",
-    "flf": "Fotograma a fotograma: transición del fotograma 1 al 2",
-}
+SKILL_IDS = ("fastwan", "wan5b", "wan14b", "ltx23", "ltx25", "flf")
+# Ritmo de habla para el presupuesto de diálogo (≈150 palabras/min; ver skills/ltx23/SKILL.md)
+WORDS_PER_SECOND_SPEECH = 2.5
+MODEL_SECTIONS = ("instrucciones para el modelo", "ejemplos")
 
 
 def _has(pat: str, text: str) -> bool:
@@ -83,14 +74,11 @@ def _has(pat: str, text: str) -> bool:
     return re.search(rf"\b(?:{pat})\b", text) is not None
 
 
-def style_for(engine: str | None, model_id: str | None = None, workflow: str = "i2v", text: str = "") -> str:
-    if workflow == "flf":
-        return "flf"
-    if engine == "ltx":
-        if model_id is None:
-            model_id = manifest.engine_model("ltx")
-        return "ltx25" if (model_id or "").startswith("ltx25") else "ltx23"
-    return "wan" if text.strip() else "wan_vacio"
+def skills_dir() -> Path:
+    p = get_paths().app / "skills"
+    if not p.exists():  # pruebas: junto al paquete
+        p = Path(__file__).resolve().parents[1] / "skills"
+    return p
 
 
 def prompts_dir() -> Path:
@@ -100,17 +88,137 @@ def prompts_dir() -> Path:
     return p
 
 
-def system_prompt(style: str) -> str:
-    return (prompts_dir() / STYLE_FILES[style]).read_text(encoding="utf-8").strip()
+def _parse_skill(text: str) -> dict:
+    """``SKILL.md`` = cabecera ``clave: valor`` entre ``---`` + secciones ``## Título``."""
+    meta: dict = {}
+    body = text
+    m = re.match(r"^---\s*\n(.*?)\n---\s*\n(.*)$", text, flags=re.S)
+    if m:
+        for line in m.group(1).splitlines():
+            if ":" in line and not line.lstrip().startswith("#"):
+                k, v = line.split(":", 1)
+                meta[k.strip()] = v.strip()
+        body = m.group(2)
+    sections: dict[str, str] = {}
+    title = ""
+    cur = None
+    for line in body.splitlines():
+        if line.startswith("# ") and not title:
+            title = line[2:].strip()
+            continue
+        if line.startswith("## "):
+            cur = line[3:].strip().lower()
+            sections[cur] = ""
+            continue
+        if cur is not None:
+            sections[cur] += line + "\n"
+    for k in ("palabras_min", "palabras_max", "max_tokens"):
+        meta[k] = int(meta.get(k) or 0)
+    for k in ("motores", "modelos"):
+        meta[k] = [x.strip() for x in (meta.get(k) or "").split(",") if x.strip()]
+    meta["audio"] = (meta.get("audio") or "no").lower() in ("si", "sí", "yes", "true")
+    return {**meta, "titulo": title, "secciones": {k: v.strip() for k, v in sections.items()}}
 
 
-def template_enhance(text: str, style: str = "wan") -> str:
-    """Sin modelo: reorganiza la idea con la estructura preferida por cada motor.
+def load_skill(skill_id: str) -> dict:
+    if skill_id not in SKILL_IDS:
+        raise KeyError(skill_id)
+    f = skills_dir() / skill_id / "SKILL.md"
+    sk = _parse_skill(f.read_text(encoding="utf-8"))
+    sk["id"] = skill_id
+    sk["fichero"] = f"skills/{skill_id}/SKILL.md"
+    return sk
+
+
+def list_skills() -> list[dict]:
+    out = []
+    for sid in SKILL_IDS:
+        try:
+            sk = load_skill(sid)
+        except (OSError, KeyError):
+            continue
+        out.append({k: sk.get(k) for k in ("id", "nombre", "resumen", "motores", "modelos", "flujo", "palabras_min",
+                                            "palabras_max", "camara", "audio", "fichero")})
+    return out
+
+
+def skill_for(engine: str | None, model_id: str | None = None, workflow: str = "i2v") -> str:
+    """Qué skill usa cada motor (y modelo, en LTX)."""
+    if workflow == "flf":
+        return "flf"
+    if engine == "ltx":
+        if model_id is None:
+            model_id = manifest.engine_model("ltx")
+        return "ltx25" if (model_id or "").startswith("ltx25") else "ltx23"
+    if engine in ("fastwan", "wan14b"):
+        return engine
+    return "wan5b"  # wan5b, demo y cualquier motor futuro con estilo Wan
+
+
+def style_for(engine: str | None, model_id: str | None = None, workflow: str = "i2v", text: str = "") -> str:
+    """Compatibilidad 2.0: ahora devuelve el id de la skill."""
+    return skill_for(engine, model_id, workflow)
+
+
+def base_file(skill: dict, has_text: bool) -> str:
+    return (skill.get("base_sin_texto") if not has_text and skill.get("base_sin_texto") else skill["base"])
+
+
+def system_prompt(skill_id: str, has_text: bool = True, duration_s: float | None = None,
+                  external_audio: bool = False) -> str:
+    """Instrucciones oficiales del motor + skill de ASCV2 + datos de esta generación."""
+    sk = load_skill(skill_id)
+    base = (prompts_dir() / base_file(sk, has_text)).read_text(encoding="utf-8").strip()
+    sec = sk["secciones"]
+    parts = [base, f"#### ASCV2 engine skill: {sk.get('nombre') or skill_id}",
+             sec.get("instrucciones para el modelo", "")]
+    extra = [f"- Length: {sk['palabras_min']} to {sk['palabras_max']} words."]
+    if duration_s:
+        d = float(duration_s)
+        beats = 1 if d <= 4 else 2 if d <= 7 else 3 if d <= 12 else 4
+        extra.append(f"- Clip duration: about {d:.0f} seconds. Describe at most {beats} distinct action beat(s); "
+                     "do not pack in more events than can physically happen in that time.")
+        if sk["audio"] and not external_audio:
+            extra.append(f"- Dialogue budget: at most {max(3, int(d * WORDS_PER_SECOND_SPEECH))} spoken words in total.")
+    if sk["audio"] and external_audio:
+        extra.append("- The final video will carry its own voice-over or music track: do NOT write any dialogue, "
+                     "singing or music; keep only quiet ambient sounds and soft effects.")
+    if not sk["audio"]:
+        extra.append("- The model is silent: never mention sounds, music or speech.")
+    parts.append("\n".join(extra))
+    if sec.get("ejemplos"):
+        parts.append("#### Style examples (match the form, never copy the content)\n" + sec["ejemplos"])
+    return "\n\n".join(p for p in parts if p.strip())
+
+
+def skill_label(skill_id: str) -> str:
+    try:
+        sk = load_skill(skill_id)
+        return f"{sk.get('nombre')}: {sk.get('resumen')}"
+    except (OSError, KeyError):
+        return skill_id
+
+
+def _limits(skill_id: str) -> tuple[int, str, int]:
+    try:
+        sk = load_skill(skill_id)
+        return sk["palabras_max"] or 100, sk.get("camara") or "enfatizar", sk["max_tokens"] or 300
+    except (OSError, KeyError):
+        return 100, "enfatizar", 300
+
+
+LEGACY_STYLES = {"wan": "wan5b", "wan_vacio": "wan5b"}  # ids de 2.0
+
+
+def template_enhance(text: str, style: str = "wan5b", external_audio: bool = False) -> str:
+    """Sin modelo: reorganiza la idea con la estructura de la skill del motor.
 
     Conserva el texto del usuario (los codificadores de texto de Wan —umT5— y de LTX
     —Gemma— son multilingües) y añade en inglés la terminología de cámara y movimiento
-    que reconoce.
+    que reconoce. Respeta el límite de palabras y la política de cámara de la skill.
     """
+    style = LEGACY_STYLES.get(style, style)
+    max_words, camera, _ = _limits(style)
     t = text.strip().rstrip(".")
     low = t.lower()
     cams = list(dict.fromkeys(en for pat, en in CAMERA_TERMS if _has(pat, low)))
@@ -123,22 +231,28 @@ def template_enhance(text: str, style: str = "wan") -> str:
         parts.append("No cuts, no morphing; the shot ends exactly on the last frame")
         return ". ".join(p[0].upper() + p[1:] for p in parts) + "."
     if style.startswith("ltx"):
-        # LTX: un párrafo cronológico en presente continuo; no inventar cámara
+        # LTX: un párrafo cronológico en presente continuo; 2.3 no inventa cámara, 2.5 la dice siempre
         parts = [t] if t else ["The scene comes to life with subtle natural movement"]
         if acts:
             parts.append("The subject " + ", then ".join(acts))
         if cams:
             parts.append(", while ".join(cams))
-        parts.append("Natural, understated motion with consistent lighting and a soft ambient soundscape that matches the scene")
-        return ". ".join(p[0].upper() + p[1:] for p in parts) + "."
-    # Wan: solo lo dinámico (acción + cámara), ≤ 100 palabras
+        elif camera == "siempre":
+            parts.append("the camera remains static, holding the framing of the first frame")
+        sound = ("only quiet ambient sound in the background" if external_audio
+                 else "a soft ambient soundscape that matches the scene")
+        parts.append(f"Natural, understated motion with consistent lighting and {sound}")
+        return " ".join((". ".join(p[0].upper() + p[1:] for p in parts) + ".").split()[:max_words])
+    # Wan (5B, A14B) y FastWan: solo lo dinámico (acción + cámara)
+    if camera == "una":  # FastWan: una sola acción y un solo movimiento de cámara
+        acts, cams = acts[:1], cams[:1]
     parts = [t] if t else ["The subject moves naturally and subtly"]
     if acts:
         parts.append("The subject " + ", ".join(acts))
     parts.append(", ".join(cams) if cams else "the camera remains steady")
     parts.append("smooth, natural, temporally consistent motion")
     out = ". ".join(p[0].upper() + p[1:] for p in parts) + "."
-    return " ".join(out.split()[:100])
+    return " ".join(out.split()[:max_words])
 
 
 def vlm_available() -> bool:
@@ -198,24 +312,27 @@ def _run(cmd: list[str], text: str, timeout: int) -> str:
     return out
 
 
-def vlm_enhance(text: str, style: str, images: list[str], timeout: int = 600) -> str:
+def vlm_enhance(text: str, style: str, images: list[str], timeout: int = 600, *, duration_s: float | None = None,
+                external_audio: bool = False) -> str:
     paths = get_paths()
+    system = system_prompt(style, bool(text.strip()), duration_s, external_audio)
     cmd = [str(paths.env_python("enhance")), str(paths.engine_scripts / "enhance_vlm.py"),
-           "--model", str(manifest.model_path("prompt-vlm")),
-           "--system-file", str(prompts_dir() / STYLE_FILES[style]), "--max-tokens", str(MAX_TOKENS[style])]
+           "--model", str(manifest.model_path("prompt-vlm")), "--system", system,
+           "--max-tokens", str(_limits(style)[2])]
     for im in images:
         cmd += ["--image", str(im)]
     return _run(cmd, text, timeout)
 
 
-def llm_enhance(text: str, style: str = "wan", timeout: int = 300) -> str:
+def llm_enhance(text: str, style: str = "wan5b", timeout: int = 300, *, duration_s: float | None = None,
+                external_audio: bool = False) -> str:
     paths = get_paths()
-    system = system_prompt(style) + (
+    system = system_prompt(style, bool(text.strip()), duration_s, external_audio) + (
         "\n\nNote: you cannot see the image(s). Rely only on the user's text and do not invent "
         "visual details (colors, clothing, places) that the user did not mention.")
     cmd = [str(paths.env_python("enhance")), str(paths.engine_scripts / "enhance_prompt.py"),
            "--model", str(manifest.model_path("prompt-llm")), "--system", system,
-           "--max-tokens", str(MAX_TOKENS[style])]
+           "--max-tokens", str(_limits(style)[2])]
     return _run(cmd, text or "(no text: describe natural, subtle motion)", timeout)
 
 
@@ -224,20 +341,29 @@ def _model_info(mid: str) -> dict:
 
 
 def enhance(text: str, backend: str = "auto", engine: str | None = None, model_id: str | None = None,
-            workflow: str = "i2v", images: list[str] | None = None) -> tuple[str, dict]:
-    """Devuelve (prompt_mejorado, info). ``images``: [inicio] o [inicio, final]."""
+            workflow: str = "i2v", images: list[str] | None = None, duration_s: float | None = None,
+            external_audio: bool = False) -> tuple[str, dict]:
+    """Devuelve (prompt_mejorado, info). ``images``: [inicio] o [inicio, final].
+
+    ``duration_s`` ajusta cuántas acciones caben; ``external_audio`` (narración o música del
+    Estudio) evita que las skills con sonido escriban diálogos.
+    """
     if backend not in BACKENDS:
         backend = "auto"
     images = [str(i) for i in (images or []) if i]
-    style = style_for(engine, model_id, workflow, text)
-    base = {"style": style, "style_label": STYLE_LABELS[style], "engine": engine, "workflow": workflow,
-            "system_prompt_file": f"prompts/{STYLE_FILES[style]}", "temperature": 0.0}
+    style = skill_for(engine, model_id, workflow)
+    sk = load_skill(style)
+    base = {"style": style, "skill": style, "skill_name": sk.get("nombre"), "style_label": skill_label(style),
+            "skill_file": sk["fichero"], "engine": engine, "workflow": workflow,
+            "system_prompt_file": f"prompts/{base_file(sk, bool(text.strip()))}", "temperature": 0.0,
+            "duration_s": duration_s, "external_audio": bool(external_audio)}
+    kw = {"duration_s": duration_s, "external_audio": external_audio}
     errors: dict[str, str] = {}
 
     if backend in ("auto", "vlm") and vlm_available() and images:
         try:
-            return vlm_enhance(text, style, images), {**base, "backend": "vlm", "sees_image": True,
-                                                       **_model_info("prompt-vlm")}
+            return vlm_enhance(text, style, images, **kw), {**base, "backend": "vlm", "sees_image": True,
+                                                             **_model_info("prompt-vlm")}
         except Exception as e:  # noqa: BLE001 - opcional: se pasa a la siguiente vía
             if backend == "vlm":
                 raise
@@ -247,8 +373,8 @@ def enhance(text: str, backend: str = "auto", engine: str | None = None, model_i
                            "(Gestor de modelos → «Qwen3-VL-4B», 3,1 GB).")
     if backend in ("auto", "llm") and llm_available():
         try:
-            return llm_enhance(text, style), {**base, "backend": "llm", "sees_image": False,
-                                              **_model_info("prompt-llm"), **({"errors": errors} if errors else {})}
+            return llm_enhance(text, style, **kw), {**base, "backend": "llm", "sees_image": False,
+                                                    **_model_info("prompt-llm"), **({"errors": errors} if errors else {})}
         except Exception as e:  # noqa: BLE001
             if backend == "llm":
                 raise
@@ -258,11 +384,13 @@ def enhance(text: str, backend: str = "auto", engine: str | None = None, model_i
     info = {**base, "backend": "plantilla", "sees_image": False}
     if errors:
         info["errors"] = errors
-    return template_enhance(text, style), info
+    return template_enhance(text, style, external_audio), info
 
 
 def status() -> dict:
-    """Qué vía usará «auto» (para la interfaz)."""
+    """Qué vía usará «auto» y qué skills hay (para la interfaz)."""
     best = "vlm" if vlm_available() else "llm" if llm_available() else "plantilla"
     return {"best": best, "vlm_installed": manifest.is_installed("prompt-vlm"),
-            "llm_installed": manifest.is_installed("prompt-llm"), "styles": STYLE_LABELS}
+            "llm_installed": manifest.is_installed("prompt-llm"),
+            "styles": {s["id"]: f"{s['nombre']}: {s['resumen']}" for s in list_skills()},
+            "skills": list_skills()}

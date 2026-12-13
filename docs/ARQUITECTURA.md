@@ -35,10 +35,17 @@ app/
 │   ├── setup_steps.py   preparación, conversión y prueba automática
 │   ├── tasks.py         cola: carril «gpu» (1 trabajo a la vez), «io» (descargas) y «cpu» (exportaciones)
 │   ├── bench/           protocolo, métricas, evaluación ciega, decisión
+│   ├── postaudio.py     audio, narración y subtítulos sobre el vídeo terminado (2.1)
+│   ├── voices.py        biblioteca de voces, clonación y narración con Qwen3-TTS (2.1)
+│   ├── memrelease.py    liberación de memoria entre trabajos de GPU (2.1)
+│   ├── projects_dirs.py carpeta de proyectos predeterminada o propia (2.1)
+│   ├── updater.py       actualizar desde un ZIP (2.1)
 │   ├── admin.py         acciones con contraseña (límite de GPU, Spotlight) vía osascript
 │   ├── cli.py           CLI `ascv2`
 │   └── web/             FastAPI + SPA (HTML/CSS/JS sin dependencias, modo oscuro)
 ├── engine_scripts/  se ejecutan DENTRO del entorno del motor: fastwan_dmd.py, enhance_prompt.py, enhance_vlm.py, eval_metrics.py
+├── skills/          una skill por motor para la mejora del texto (2.1)
+├── help/            ayuda por herramientas con capturas (2.1)
 ├── prompts/         instrucciones de sistema oficiales por motor (Wan2.2, LTX-2.3, LTX-2.5) + fotograma a fotograma
 ├── formats.json     proporciones, tamaños, códecs y redes sociales
 ├── envs/<env>/      pyproject.toml + uv.lock de cada entorno
@@ -103,6 +110,14 @@ Vías: `vlm` (Qwen3-VL-4B-Instruct 4 bit con `mlx-vlm`, recibe la imagen o las d
 que no ve la imagen) y `plantilla`. Temperatura 0. La traza guarda vía, estilo, modelo, commit y
 fichero de instrucciones.
 
+**2.1 · Skills.** Encima de esas instrucciones oficiales, cada motor tiene una *skill*
+(`app/skills/<id>/SKILL.md`: `fastwan`, `wan5b`, `wan14b`, `ltx23`, `ltx25`, `flf`). Su cabecera fija
+longitud (palabras mín./máx.), política de cámara, si admite diálogo/audio y el fichero base; su cuerpo
+trae fundamento con fuentes, instrucciones y ejemplos. `enhance.system_prompt(skill, duración,
+audio_externo)` compone: instrucciones oficiales + reglas de la skill + presupuesto de acciones según la
+duración (≤ 4 s → 1, ≤ 7 s → 2, ≤ 12 s → 3, más → 4) + presupuesto de diálogo (2,5 palabras/s) o, con
+audio externo, prohibición de diálogos. La traza guarda la skill usada.
+
 ### 3.3 Exportación (2.0)
 
 `export.py` usa el ffmpeg portátil y comprueba sus codificadores (`-encoders`) antes de usarlos:
@@ -111,6 +126,25 @@ H.264 libx264 CRF 18 → `h264_videotoolbox`; HEVC libx265 CRF 20 `hvc1` → `he
 `palettegen/paletteuse` a 15 fps. Escalado Lanczos; con una proporción exacta se recorta el sobrante
 (≤ 3 %) para entregar tamaños estándar (1080×1920, 1080×1350…). Cada exportación se anota en
 `video.json → exports` (códec, codificador, tamaño, SHA-256, comando).
+
+### 3.4 Audio, subtítulos, cola y memoria (2.1)
+
+- `postaudio.py` (paso 4 del runner, después de que el motor haya terminado y liberado la GPU): audio de
+  una voz (`voices.speak`, Qwen3-TTS en el entorno `tts`) o subido; `loudnorm` a −16 LUFS/−1,5 dBTP
+  (EBU R128); *Mezclar* con `sidechaincompress` (ducking) + `amix`; *Alargar* con `tpad=stop_mode=clone`
+  (máx. 60 s) o *Recortar* con `afade`. Subtítulos de Whisper (marcas de tiempo) o del texto repartido
+  por longitud, con normas tipo Netflix; grabados como PNG transparentes (`overlay` con
+  `enable='between(t,s,e)'`, zona segura 16 % en vertical / 7 % en horizontal) o pista `mov_text`; `.srt`
+  siempre. Salida `video_final.mp4` y `trace["final"]`.
+- `tasks.py`: los carriles son listas ordenadas con `Condition`; `move()` reordena lo que espera.
+- `memrelease.py`: tras cada trabajo de GPU, `kill_all_engines` + `gc` y, en macOS, espera a que
+  `vm_stat`/presión de memoria se estabilicen en verde (máx. 60 s). Queda en `video.json → memory_release`.
+- `projects_dirs.py`: carpeta predeterminada o propia (prefijo `@propia/` en los id); rechaza raíz, carpeta
+  personal, carpetas internas de ASCV2 y antecesores de ASCV2.
+- `voices.py` + `engine_scripts/tts.py`: biblioteca `ASCV2/voces/<id>/` (`ref.wav` 24 kHz mono ≤ 20 s +
+  `meta.json`); clonación por ICL (audio + transcripción), VoiceDesign por descripción.
+- `updater.py`: valida el ZIP (zip-slip, enlaces, tamaño ≤ 300 MB/1 GB descomprimido, versión mayor),
+  lo prepara en `runtime/update/` y lanza el instalador con `ASCV2_DESTINO` y `ASCV2_AUTO=1`.
 
 ## 4. Trazabilidad (`video.json`)
 

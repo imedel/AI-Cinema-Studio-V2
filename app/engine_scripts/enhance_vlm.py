@@ -1,7 +1,7 @@
 """Mejora de prompt mirando la foto, con un modelo de visión y lenguaje en MLX (``envs/enhance``).
 
 Uso (lo llama ascv2/enhance.py):
-    python enhance_vlm.py --model DIR --system-file prompts/wan_i2v.txt --image a.png [--image b.png]
+    python enhance_vlm.py --model DIR (--system TEXTO | --system-file FICHERO) --image a.png [--image b.png]
 Entrada por stdin: {"prompt": "..."}; salida: una línea JSON {"text": "..."}.
 
 Igual que los «prompt extenders» oficiales de Wan2.2 y LTX, el modelo recibe la imagen
@@ -30,13 +30,19 @@ def clean(text: str) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
-    ap.add_argument("--system-file", required=True)
+    ap.add_argument("--system", help="instrucciones ya compuestas (oficiales + skill del motor)")
+    ap.add_argument("--system-file")
     ap.add_argument("--image", action="append", default=[])
     ap.add_argument("--max-tokens", type=int, default=400)
     a = ap.parse_args()
     user = json.loads(sys.stdin.read()).get("prompt", "").strip()
-    with open(a.system_file, encoding="utf-8") as fh:
-        system = fh.read().strip()
+    if a.system:
+        system = a.system.strip()
+    else:
+        if not a.system_file:
+            ap.error("falta --system o --system-file")
+        with open(a.system_file, encoding="utf-8") as fh:
+            system = fh.read().strip()
 
     from mlx_vlm import generate, load
     from mlx_vlm.prompt_utils import apply_chat_template

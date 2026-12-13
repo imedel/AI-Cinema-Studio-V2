@@ -1,0 +1,63 @@
+# Solución de problemas
+
+Si algo falla, el mensaje en pantalla suele decir el motivo. Si no basta, los registros están en:
+
+| Registro | Qué contiene |
+|---|---|
+| `ASCV2/logs/instalacion.log` | Instalación y actualizaciones |
+| `ASCV2/logs/lanzador.log` | Arranque de la aplicación |
+| `ASCV2/logs/servidor.log` | Servidor web (todas las pestañas) |
+| `log.txt` en la carpeta de cada vídeo | Todo lo que hizo el motor en ese vídeo |
+| `trace.json` en la carpeta de cada vídeo | Ajustes exactos, tiempos, memoria y liberación de memoria |
+
+## Instalación, icono y actualización
+
+| Síntoma | Causa probable | Qué hacer |
+|---|---|---|
+| macOS no deja abrir `Instalar ASCV2.command` | Script descargado de internet sin firmar (Gatekeeper) | Clic derecho → **Abrir**. O *Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente*. |
+| El instalador pide **actualizar** cada vez que lo abro | Versiones anteriores a 2.1 no distinguían «misma versión» | Desde la 2.1 detecta la misma versión y abre ASCV2. Para abrir ASCV2 no uses el instalador: usa el icono **ASCV2** del Dock o Aplicaciones. |
+| No aparece el icono **ASCV2** | Se borró, o la instalación era anterior a 2.1 | Ejecuta el instalador y elige **Reparar**, o `bash ASCV2/app/lanzador/crear_app.sh`. El icono se crea en `~/Applications/ASCV2.app` y se añade al Dock. |
+| **Actualizar** dice que el ZIP no es válido | ZIP incompleto, de otra app, o descomprimido y vuelto a comprimir | Descarga de nuevo el ZIP original y elígelo **sin descomprimir**. |
+| **Actualizar** dice «no es más nueva» | El ZIP es la misma versión o una anterior | Comprueba el número de versión del ZIP. |
+| Tras actualizar no se abre | Fallo durante la instalación | Mira la ventana de Terminal y `logs/instalacion.log`. Puedes repetir con `Instalar ASCV2.command` → *Actualizar*: no se pierde nada. |
+| macOS pregunta si **Terminal** puede acceder a un volumen extraíble | Protección de privacidad para discos externos | Pulsa **Permitir**. Si lo denegaste: *Privacidad y seguridad → Archivos y carpetas → Terminal → Volúmenes extraíbles*. |
+| «El disco está en formato exFAT» | exFAT no admite bien enlaces ni permisos | Formatea el disco como **APFS** en *Utilidad de Discos* (copia antes tus datos) y reinstala. |
+
+## Generación de vídeo
+
+| Síntoma | Causa probable | Qué hacer |
+|---|---|---|
+| Presión de memoria **roja**, swap alto o el Mac va a tirones | El modelo no cabe holgado en la memoria | Cierra otras apps; usa *Borrador* o versiones q4; baja duración o resolución. |
+| `Insufficient Memory` (Metal) | Límite de memoria de la GPU alcanzado | Igual que arriba. *Gestor de modelos → Ajustar* sube el límite hasta reiniciar. |
+| El vídeo sale casi quieto | El texto no describe movimiento | Usa **Mejorar el texto**, describe una acción y un movimiento de cámara, prueba otra semilla. |
+| El sujeto cambia de cara | Movimiento demasiado grande para la duración | Pide menos cosas (un gesto, una cámara) o alarga la duración. La skill de cada motor ya limita las acciones según los segundos. |
+| La mejora del texto tarda la primera vez | Se carga el modelo de lenguaje | Normal: 1–3 minutos la primera vez y segundos después. |
+| «Fotograma a fotograma» desactivado | Falta el motor LTX | Instala LTX desde esa pestaña o desde el Gestor de modelos. |
+| El siguiente vídeo de la cola tarda en empezar | ASCV2 espera a que se **libere la memoria** del anterior | Normal (hasta 60 s). En `trace.json` → `memory_release` verás cuánto esperó. |
+
+## Audio, subtítulos y voces
+
+| Síntoma | Causa probable | Qué hacer |
+|---|---|---|
+| El vídeo final no tiene sonido | El volumen del audio está muy bajo o el fichero no tiene sonido | Revisa el volumen del bloque «Audio y subtítulos» y prueba el audio en otro reproductor. Si hubo un error al montar el audio, el resultado lo indica y se conserva el vídeo original. |
+| La narración se corta | Modo **Cortar** con un audio más largo que el vídeo | Usa **Alargar el vídeo** (congela el último fotograma, máximo 60 s) o acorta la narración. |
+| La voz del vídeo y la narración se pisan | Modo **Mezclar** con un motor que genera voz (LTX) | Usa **Sustituir**, o deja Mezclar: baja el sonido original automáticamente cuando habla la narración (*ducking*). |
+| Subtítulos automáticos: «Para subtítulos automáticos instala Whisper…» | No está instalado Whisper | Descárgalo desde el aviso «Modelos de voz pendientes» de la pestaña *Voces* o desde el *Gestor de modelos* (Whisper large-v3-turbo). O escribe el texto de los subtítulos tú mismo. |
+| Los subtítulos no salen en el reproductor | Subtítulos **no incrustados** y el reproductor no los activa | Activa los subtítulos en el reproductor, usa el `.srt` que se guarda al lado o marca **Incrustar en la imagen**. |
+| Clonar voz: «La grabación útil dura X s: hacen falta al menos 3 s…» | Menos de 3 s de voz útil (se quitan los silencios) | Graba 8–15 s de voz clara, sin música ni eco. |
+| La voz clonada suena distinta | Grabación con ruido o texto de referencia incorrecto | Graba en un sitio silencioso y revisa que el texto escrito coincide exactamente con lo que se dice. |
+| El idioma de la voz suena raro | El idioma del texto no coincide con el elegido | Elige **Español** o **English** según el texto de la narración. |
+
+## Proyectos y carpetas
+
+| Síntoma | Causa probable | Qué hacer |
+|---|---|---|
+| Mis proyectos de «Mi carpeta» no aparecen | El disco está desconectado o la carpeta se movió | Conéctalo. En *Ajustes* debe decir **disponible**. |
+| «No se puede usar esta carpeta» | Es una carpeta protegida (ver *Ajustes*) o no se puede escribir | Elige otra carpeta, por ejemplo una nueva dentro de un disco de datos. |
+| Cerré la pestaña del navegador | ASCV2 sigue funcionando | Pulsa otra vez el icono **ASCV2**: abre de nuevo la interfaz. |
+
+## Empezar de cero sin perder modelos
+
+Borra `ASCV2/config.json` y vuelve a abrir ASCV2: reaparece el asistente de primer arranque. Para rehacer un entorno de Python concreto: `ascv2 envs sync <entorno> --force`.
+
+Más detalles técnicos en `docs/SOLUCION_PROBLEMAS.md`.

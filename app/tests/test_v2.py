@@ -209,19 +209,26 @@ def test_ltx_comando_fotograma_final(tmp_path):
 def test_estilo_segun_motor():
     from ascv2 import enhance
 
-    assert enhance.style_for("wan5b", text="sonríe") == "wan"
-    assert enhance.style_for("fastwan", text="") == "wan_vacio"
-    assert enhance.style_for("ltx", "ltx25-q8") == "ltx25"
-    assert enhance.style_for("ltx", "ltx23-q4") == "ltx23"
-    assert enhance.style_for("ltx", workflow="flf") == "flf"
-    for style in enhance.STYLE_FILES:
-        assert len(enhance.system_prompt(style)) > 200
+    assert enhance.skill_for("wan5b") == "wan5b"
+    assert enhance.skill_for("demo") == "wan5b"
+    assert enhance.skill_for("fastwan") == "fastwan"
+    assert enhance.skill_for("wan14b") == "wan14b"
+    assert enhance.skill_for("ltx", "ltx25-q8") == "ltx25"
+    assert enhance.skill_for("ltx", "ltx23-q4") == "ltx23"
+    assert enhance.skill_for("ltx", workflow="flf") == "flf"
+    for sid in enhance.SKILL_IDS:
+        sk = enhance.load_skill(sid)
+        assert sk["nombre"] and sk["resumen"] and 0 < sk["palabras_min"] < sk["palabras_max"] <= 220
+        sec = sk["secciones"]
+        assert {"qué hace", "fundamento", "instrucciones para el modelo", "ejemplos"} <= set(sec)
+        assert "http" in sec["fundamento"] or "github.com" in sec["fundamento"]  # fuentes citadas
+        assert len(enhance.system_prompt(sid)) > 600
 
 
 def test_plantillas_por_motor():
     from ascv2 import enhance
 
-    wan = enhance.template_enhance("ella sonríe, la cámara se acerca", "wan")
+    wan = enhance.template_enhance("ella sonríe, la cámara se acerca", "wan5b")
     assert "dollies in" in wan and len(wan.split()) <= 100
     ltx = enhance.template_enhance("ella sonríe", "ltx23")
     assert "is smiling" in ltx and "camera" not in ltx.lower()  # LTX: no inventar cámara
@@ -240,8 +247,8 @@ def test_cadena_de_vias(monkeypatch, tmp_path):
 
     monkeypatch.setattr(enhance, "vlm_enhance", boom)
     text, info = enhance.enhance("sonríe", "auto", engine="wan5b", images=[str(tmp_path / "a.png")])
-    assert info["backend"] == "plantilla" and "vlm" in info["errors"] and info["style"] == "wan"
-    monkeypatch.setattr(enhance, "vlm_enhance", lambda t, s, i: f"OK {s} {len(i)}")
+    assert info["backend"] == "plantilla" and "vlm" in info["errors"] and info["skill"] == "wan5b"
+    monkeypatch.setattr(enhance, "vlm_enhance", lambda t, s, i, **k: f"OK {s} {len(i)}")
     monkeypatch.setattr(enhance, "_model_info", lambda m: {"model": m})
     text, info = enhance.enhance("x", "auto", engine="ltx", model_id="ltx25-q8", workflow="flf", images=["a", "b"])
     assert text == "OK flf 2" and info["backend"] == "vlm" and info["sees_image"]
@@ -249,11 +256,43 @@ def test_cadena_de_vias(monkeypatch, tmp_path):
         enhance.enhance("x", "vlm", engine="wan5b")  # pedido explícito sin imagen → error claro
 
 
+def test_skills_componen_instrucciones():
+    from ascv2 import enhance
+
+    # Wan: sin texto se usan las instrucciones oficiales «vacías»; nunca sonido
+    assert "silent" in enhance.system_prompt("wan5b", has_text=False)
+    assert enhance.base_file(enhance.load_skill("wan5b"), False) == "wan_i2v_vacio.txt"
+    # LTX: la duración fija cuántas acciones y palabras de diálogo caben
+    s = enhance.system_prompt("ltx23", True, duration_s=4)
+    assert "at most 1 distinct action" in s and "at most 10 spoken words" in s
+    s = enhance.system_prompt("ltx25", True, duration_s=10, external_audio=True)
+    assert "do NOT write any dialogue" in s and "spoken words" not in s
+    # FastWan: una sola acción y una cámara, como mucho 70 palabras
+    out = enhance.template_enhance("sonríe y saluda, la cámara se acerca y gira alrededor", "fastwan")
+    assert out.count("camera") == 1 and len(out.split()) <= 70
+    # LTX-2.5 siempre dice qué hace la cámara; con audio externo no hay «soundscape»
+    out = enhance.template_enhance("sonríe", "ltx25", external_audio=True)
+    assert "camera remains static" in out and "soundscape" not in out
+    assert enhance.template_enhance("sonríe", "wan") == enhance.template_enhance("sonríe", "wan5b")  # ids 2.0
+
+
+def test_api_skills(client):
+    r = client.get("/api/skills")
+    assert r.status_code == 200 and {s["id"] for s in r.json()["skills"]} >= {"fastwan", "ltx25", "flf"}
+    r = client.get("/api/skills/ltx25")
+    assert r.status_code == 200 and "## Fundamento" in r.json()["markdown"] and "---" not in r.json()["markdown"][:3]
+    assert client.get("/api/skills/nada").status_code == 404
+
+
 def test_api_enhance_plantilla(client, tmp_path):
     up = _upload(client, make_image(tmp_path / "f.png"))
     r = client.post("/api/enhance", headers=H, json={"prompt": "ella sonríe", "engine": "ltx", "upload": up})
     assert r.status_code == 200, r.text
-    assert r.json()["info"]["style"] in ("ltx23", "ltx25") and r.json()["info"]["backend"] == "plantilla"
+    assert r.json()["info"]["skill"] in ("ltx23", "ltx25") and r.json()["info"]["backend"] == "plantilla"
+    r = client.post("/api/enhance", headers=H, json={"prompt": "sonríe", "engine": "fastwan", "upload": up,
+                                                      "duration_s": 3.4, "external_audio": True})
+    info = r.json()["info"]
+    assert info["skill"] == "fastwan" and info["duration_s"] == 3.4 and info["external_audio"] is True
 
 
 def test_regeneracion_conserva_fotogramas_antiguos(image):
@@ -303,7 +342,7 @@ def test_semilla_aleatoria_explicita_y_tareas_por_pestana(client, tmp_path):
     r = client.post("/api/generate", headers=H, json={"upload": up, "prompt": "olas", "engine": "demo",
                                                        "seed": -1, "frames": 73})
     assert r.status_code == 200, r.text
-    assert r.json()["meta"] == {"workflow": "i2v"}
+    assert r.json()["meta"]["workflow"] == "i2v" and r.json()["meta"]["engine"] == "demo"
     t = _wait(client, r.json()["id"])
     assert t["state"] == "done", t
     assert t["result"]["params"]["seed"] != 4242  # «Aleatoria» gana a la política global

@@ -1,5 +1,70 @@
 # Cambios
 
+## 2.1.0 · Skills por motor, audio y subtítulos, cola, voces y actualizar desde la app (2026-12-13)
+
+**Instalador e icono**
+- Si ya está instalada la **misma versión**, el instalador ya no pide actualizar: avisa de que está al
+  día y ofrece **Abrir ASCV2** (por defecto), **Reparar** o Cancelar.
+- Crea la aplicación **ASCV2.app** con icono propio en la carpeta ASCV2 y en `~/Applications`
+  (Launchpad, Spotlight) y la añade al **Dock**. Es el ejecutable para abrir ASCV2 las siguientes veces.
+- Botón **Actualizar** en *Ajustes*: se elige el ZIP de la nueva versión (sin descomprimir), ASCV2 lo
+  valida (estructura, versión más nueva, rutas peligrosas, enlaces simbólicos, tamaño) y al pulsar
+  *Instalar* se cierra, se actualiza solo y se vuelve a abrir conservando modelos, proyectos, voces y ajustes.
+
+**Mejora del texto basada en skills por motor**
+- Nueva carpeta `app/skills/`: una skill por motor (FastWan, Wan 5B, Wan A14B, LTX-2.3, LTX-2.5 y
+  Fotograma a fotograma) con su fundamento y fuentes, instrucciones para el modelo, longitud ideal,
+  política de cámara y ejemplos. Se combina con las instrucciones oficiales de cada motor.
+- La skill tiene en cuenta la **duración** (número de acciones según los segundos) y si el vídeo
+  llevará **audio externo** (entonces no se piden diálogos). Botón «Ver skill» en el Estudio.
+
+**Estudio**
+- Bloque **5 · Audio y subtítulos**: narración con una voz guardada (español o inglés) o audio subido;
+  sustituir o mezclar con el sonido del motor (con *ducking*); alargar el vídeo (congelando el último
+  fotograma, máx. +60 s) o recortar el audio; volumen con normalización a −16 LUFS (EBU R128).
+- **Subtítulos** automáticos (Whisper large-v3-turbo) o escritos a mano, con normas de legibilidad
+  (≤ 42 caracteres por línea, 2 líneas, 1–7 s, ≤ 17 caracteres/s), grabados en la imagen en la zona
+  segura o como pista; siempre se guarda el `.srt`. Resultado en `video_final.mp4` (se conserva el original).
+- **＋ Añadir a la cola** y pestaña **Cola**: varios proyectos seguidos, reordenables y cancelables.
+- **Liberar memoria entre vídeos**: tras cada trabajo de GPU se comprueba que no queda ningún motor
+  vivo y se espera a que la presión de memoria vuelva a verde (máx. 60 s); queda en `memory_release`.
+- **Dónde guardar los proyectos**: carpeta predeterminada o una carpeta propia (Ajustes o por proyecto).
+
+**Voces (pestaña nueva)**
+- Clonar una voz (grabando con el micrófono o subiendo un audio, con consentimiento explícito),
+  guardarla y usarla en cualquier proyecto. 8 voces predefinidas: español de España e inglés
+  (británico y americano), femeninas y masculinas. Diseño de voces a medida con una descripción.
+- Modelos: Qwen3-TTS 12 Hz 1,7 B Base y VoiceDesign (8 bit, Apache-2.0) y Whisper large-v3-turbo
+  (MIT), con `mlx-audio` 0.6.10 en el entorno nuevo `tts`.
+
+**Ayuda**
+- Ayuda por herramientas (Primeros pasos, Estudio, Fotograma a fotograma, Cola, Proyectos, Voces,
+  Gestor de modelos, Evaluación, Ajustes y Solución de problemas), con capturas reales y todos los
+  parámetros explicados.
+
+**Investigación**
+- `docs/INVESTIGACION_2026-12.md`: revisión de modelos de vídeo del último mes (ninguno nuevo mejora a
+  Wan 2.2/LTX-2.5 en 24 GB con MLX; candidatos para la Fase 3: LoRA oficiales de LTX-2.5 y
+  LongCat-Video-Avatar-1.6) y elección del modelo de voz.
+
+**Correcciones de la revisión de código (subagente)**
+- Grabaciones del micrófono en WebM (Chrome) sin duración: se convierten a WAV antes de usarlas.
+- Audio final siempre a 48 kHz estéreo (antes una voz mono a 24 kHz podía dejar el vídeo con audio
+  mono o con un salto de frecuencia); fundido final también cuando el audio es más largo que el máximo.
+- ASCV2.app: ya no recorre lanzadores de discos desconectados; el instalador detecta bien la carpeta
+  ASCV2 elegida directamente y no duplica el icono del Dock.
+- La narración con voz se puede cancelar de verdad (se detiene el proceso del modelo) y tiene tiempo
+  máximo; los textos que empiezan por «-» ya no se confunden con opciones.
+- Subtítulos automáticos: el idioma lo detecta Whisper si no se indica.
+- Liberar memoria: no espera 60 s cuando la presión de memoria ya es estable.
+- Actualizar: un ZIP dañado o un disco lleno dan un mensaje claro y no dejan restos; la instalación
+  espera también a las descargas en curso.
+- Carpeta propia de proyectos: se rechazan carpetas del sistema (/Applications, /System, /Library,
+  ~/Library…) y un disco entero; nunca se puede borrar la carpeta raíz de proyectos.
+- Valores no válidos (volumen, voz a sustituir) devuelven un error claro en lugar de un fallo
+  interno; las grabaciones de clonaciones canceladas antes de empezar se limpian solas.
+- Regenerar guarda el nuevo vídeo en la misma ubicación (predeterminada o propia) que el original.
+
 ## 2.0.1 · Actualización más robusta (2026-12-12)
 
 **Instalador / actualizar (Paso 7 de la guía)**

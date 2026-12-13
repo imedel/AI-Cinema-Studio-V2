@@ -154,3 +154,69 @@ def test_ya_abierto_sale_con_10(tmp_path):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+# --- 2.1: icono «ASCV2.app» y versión ya instalada ------------------------------------------
+
+def test_crear_app_crea_icono_y_aplicaciones(tmp_path):
+    root = tmp_path / "Disco" / "ASCV2"
+    (root / "app" / "lanzador").mkdir(parents=True)
+    (root / "app" / "ascv2").mkdir(parents=True)
+    (root / "app" / "ascv2" / "__init__.py").write_text('__version__ = "9.9.9"\n')
+    for f in ("crear_app.sh", "ASCV2.icns"):
+        shutil.copy(APP / "lanzador" / f, root / "app" / "lanzador" / f)
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {**os.environ, "HOME": str(home)}
+    r = subprocess.run(["bash", str(root / "app" / "lanzador" / "crear_app.sh"), str(root)], env=env,
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    for appb in (root / "ASCV2.app", home / "Applications" / "ASCV2.app"):
+        c = appb / "Contents"
+        assert (c / "Resources" / "ASCV2.icns").stat().st_size > 10000
+        assert "<string>9.9.9</string>" in (c / "Info.plist").read_text()
+        assert (c / "Resources" / "ascv2_root.txt").read_text().strip() == str(root)
+        exe = c / "MacOS" / "ASCV2"
+        assert os.access(exe, os.X_OK)
+        assert subprocess.run(["bash", "-n", str(exe)]).returncode == 0
+    assert (root / "Abrir ASCV2.command").exists()
+
+
+def test_app_abre_el_command_en_terminal(tmp_path):
+    """La app solo pide a Terminal que abra «Abrir ASCV2.command» (no arranca el servidor)."""
+    root = tmp_path / "ASCV2"
+    (root / "app" / "lanzador").mkdir(parents=True)
+    for f in ("crear_app.sh", "ASCV2.icns"):
+        shutil.copy(APP / "lanzador" / f, root / "app" / "lanzador" / f)
+    env = {**os.environ, "HOME": str(tmp_path), "ASCV2_SIN_APLICACIONES": "1"}
+    subprocess.run(["bash", str(root / "app" / "lanzador" / "crear_app.sh"), str(root)], env=env, check=True,
+                   capture_output=True)
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    log = tmp_path / "open.log"
+    (stub / "open").write_text(f'#!/bin/bash\necho "$*" >> "{log}"\n')
+    (stub / "open").chmod(0o755)
+    env["PATH"] = f"{stub}:{env['PATH']}"
+    r = subprocess.run(["bash", str(root / "ASCV2.app" / "Contents" / "MacOS" / "ASCV2")], env=env, timeout=20)
+    assert r.returncode == 0
+    assert log.read_text().strip() == f"-a Terminal {root}/Abrir ASCV2.command"
+
+
+def _vercmp(a: str, b: str) -> str:
+    src = (APP.parent / "instalador" / "instalar.sh").read_text()
+    fn = src[src.index("vercmp() {"):]
+    fn = fn[:fn.index("\n}\n") + 3]
+    return subprocess.run(["bash", "-c", fn + f'\nvercmp "{a}" "{b}"'], capture_output=True, text=True).stdout.strip()
+
+
+def test_vercmp_del_instalador():
+    assert _vercmp("2.0.1", "2.1.0") == "-1"
+    assert _vercmp("2.1.0", "2.1.0") == "0"
+    assert _vercmp("2.10.0", "2.9.9") == "1"
+    assert _vercmp("2.1", "2.1.0") == "0"
+
+
+def test_instalador_no_reofrece_actualizar_la_misma_version():
+    src = (APP.parent / "instalador" / "instalar.sh").read_text()
+    assert 'buttons {\\"Cancelar\\", \\"Reparar\\", \\"Abrir ASCV2\\"}' in src
+    assert 'vercmp "$(installed_version "$FOUND")" "$NEW_VERSION")" -ge 0' in src

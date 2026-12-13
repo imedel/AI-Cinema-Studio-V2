@@ -7,6 +7,7 @@ equipo (incluido Linux/CI). Solo aparece con ``ASCV2_DEV=1``.
 
 from __future__ import annotations
 
+import os
 import sys
 
 from ascv2.engines.base import Engine, GenRequest
@@ -31,4 +32,6 @@ class DemoEngine(Engine):
             "--seed", str(req.seed),
             "--steps", str(req.steps or 4),
             "--output", str(req.output),
-        ] + (["--end-image", str(req.end_image)] if req.end_image else [])
+        ] + (["--end-image", str(req.end_image)] if req.end_image else []) + (
+            # Solo desarrollo: ralentiza los pasos para ver la cola en marcha (capturas de la ayuda).
+            ["--step-delay", os.environ["ASCV2_DEMO_STEP_DELAY"]] if os.environ.get("ASCV2_DEMO_STEP_DELAY") else [])

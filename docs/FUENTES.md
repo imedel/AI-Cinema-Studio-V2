@@ -86,3 +86,21 @@
     `app/formats.json` (9:16 = 1080×1920, 4:5 = 1080×1350, 1:1 = 1080×1080, 16:9 = 1920×1080, 2:3 en
     Pinterest) son los valores de uso común publicados en los centros de ayuda de cada red; las redes
     los cambian con frecuencia, conviene comprobarlos antes de una campaña.
+27. Qwen Team. *Qwen3-TTS* (2026) — https://github.com/QwenLM/Qwen3-TTS · conversiones MLX 8 bit
+    `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` y `…-VoiceDesign-8bit` (Apache-2.0), ejecutadas con
+    *mlx-audio* 0.6.10 (Canuma, P.) https://github.com/Blaizzy/mlx-audio. Clonación por *in-context
+    learning* con audio de referencia y su transcripción; `codec_language_id` incluye `spanish`.
+28. Radford, A. et al. *Robust Speech Recognition via Large-Scale Weak Supervision* (Whisper), ICML 2023,
+    arXiv:2212.04356 · `mlx-community/whisper-large-v3-turbo` (MIT): transcripción con marcas de tiempo.
+29. EBU R 128 (2020) *Loudness normalisation and permitted maximum level of audio signals* y filtro
+    `loudnorm` de FFmpeg; −16 LUFS integrado como objetivo habitual de plataformas móviles y *podcasts*.
+30. Netflix Partner Help Center — *Timed Text Style Guide: General Requirements*: ≤ 42 caracteres por
+    línea, máximo 2 líneas, duración 5/6 s a 7 s, ≤ 17 caracteres por segundo (adultos).
+31. Reglamento (UE) 2024/1689 (Reglamento de Inteligencia Artificial), art. 50: obligación de
+    transparencia para contenidos de audio sintéticos o manipulados (*deep fakes*).
+32. Ho, J. y Salimans, T. *Classifier-Free Diffusion Guidance*, arXiv:2207.12598 (2022) y FastVideo
+    (Hao AI Lab), destilado DMD2 de FastWan: base de las skills de FastWan (sin guía, 3 pasos: textos
+    cortos y una sola acción).
+33. Pellegrino, F., Coupé, C. y Marsico, E. *A cross-language perspective on speech information rate*,
+    Language 87(3), 2011: velocidad del habla (≈ 2,5 palabras/s) usada para el presupuesto de diálogo.
+

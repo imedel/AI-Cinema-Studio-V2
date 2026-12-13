@@ -70,6 +70,10 @@ class GenParams:
     out_dir: str | None = None
     tag: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    # 2.1 · Estudio: audio propio, narración con voz guardada y subtítulos (ver ascv2/postaudio.py)
+    audio: dict[str, Any] | None = None
+    subtitles: dict[str, Any] | None = None
+    save_to: str | None = None  # 2.1: «predeterminada» | «propia» (ascv2/projects_dirs.py)
 
 
 def resolve_engine(p: GenParams) -> str:
@@ -135,7 +139,13 @@ def _job_dir(p: GenParams, engine_name: str, seed: int) -> Path:
     if p.out_dir:
         d = Path(p.out_dir)
     else:
-        base = get_paths().projects / (p.project or time.strftime("%Y-%m-%d"))
+        from ascv2 import projects_dirs
+
+        try:
+            root, _loc = projects_dirs.output_root(p.save_to)
+        except projects_dirs.ProjectsDirError as e:
+            raise GenerationError(str(e)) from e
+        base = root / (p.project or time.strftime("%Y-%m-%d"))
         d = base / f"{time.strftime('%H%M%S')}_{engine_name}_{p.preset}_s{seed}"
         i = 1
         while d.exists():
@@ -241,7 +251,8 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
 
         prompt_used, enhance_info = do_enhance(
             prompt_used, p.enhance_backend, engine=engine_name, model_id=model_id, workflow=p.workflow,
-            images=[str(prepared)] + ([str(end_prepared)] if end_prepared else []))
+            images=[str(prepared)] + ([str(end_prepared)] if end_prepared else []),
+            duration_s=st.get("duration_s"), external_audio=bool(p.audio))
     if not prompt_used:
         raise GenerationError("Escribe un texto que describa el movimiento.")
 
@@ -381,7 +392,25 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
     }
     config.write_json_atomic(job / "video.json", trace)
 
-    # 4) Exportaciones pedidas (redes sociales, edición…): un fallo aquí no pierde el vídeo
+    # 4) 2.1 · Audio propio / narración y subtítulos (el motor ya terminó: su memoria está libre)
+    from ascv2 import postaudio
+
+    if postaudio.wanted(p.audio, p.subtitles):
+        if cancel.is_set():
+            raise GenerationCancelled("Generación cancelada")
+        try:
+            final = postaudio.process(job, out_mp4.name, p.audio, p.subtitles, emit, cancel)
+        except Exception as e:  # noqa: BLE001 - el vídeo del motor ya está guardado
+            if cancel.is_set():
+                raise GenerationCancelled("Generación cancelada") from e
+            final = {"error": str(e)[:500]}
+            emit({"phase": "audio", "log": f"No se pudo añadir el audio o los subtítulos: {e}"})
+        trace["final"] = final
+        trace["params"]["audio"] = _audio_params_for_trace(p.audio)
+        trace["params"]["subtitles"] = p.subtitles
+        config.write_json_atomic(job / "video.json", trace)
+
+    # 5) Exportaciones pedidas (redes sociales, edición…): un fallo aquí no pierde el vídeo
     if p.exports:
         from ascv2 import export as exporter
 
@@ -400,9 +429,21 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
     return trace
 
 
+def _audio_params_for_trace(audio: dict | None) -> dict | None:
+    """Parámetros de audio sin rutas absolutas (el fichero se copia dentro del job)."""
+    if not audio:
+        return None
+    a = {k: v for k, v in audio.items() if k != "file"}
+    if audio.get("file"):
+        a["file_name"] = Path(audio["file"]).name
+    return a
+
+
 def _rel_job(job: Path, paths) -> str:
+    from ascv2 import projects_dirs
+
     try:
-        return str(job.resolve().relative_to(paths.projects.resolve()))
+        return projects_dirs.job_id(job)
     except ValueError:
         return str(job)
 
@@ -527,8 +568,18 @@ def regenerate(trace_path: Path, on_progress: ProgressCB | None = None,
         p.end_image = str(cands[0]) if cands else None
     p.project = "regeneraciones"
     p.tag = f"regeneracion_de:{trace_path.parent.name}"
+    from ascv2 import projects_dirs
+
+    # Se guarda junto al original (predeterminada o carpeta propia). El audio y los subtítulos
+    # no se vuelven a añadir: la regeneración compara solo la imagen (reproducibilidad).
+    try:
+        p.save_to = "propia" if projects_dirs.job_id(trace_path.parent).startswith(projects_dirs.CUSTOM_PREFIX) \
+            else "predeterminada"
+    except projects_dirs.ProjectsDirError:
+        p.save_to = None
     new = generate(p, on_progress, cancel)
-    new_job = get_paths().projects / new["job"]
+
+    new_job = projects_dirs.job_dir(new["job"])
     new["comparison_with_original"] = compare_videos(trace_path.parent / original["output"]["file"],
                                                      new_job / new["output"]["file"])
     config.write_json_atomic(new_job / "video.json", new)

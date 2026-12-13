@@ -9,7 +9,12 @@
 #
 # Volver a ejecutarlo sobre una instalación existente ACTUALIZA la app sin tocar
 # modelos, proyectos ni configuración: detecta ASCV2 en los discos conectados y
-# propone actualizarlo (no hace falta desinstalar nada).
+# propone actualizarlo (no hace falta desinstalar nada). Si ya tiene esta versión (o una
+# más nueva) no vuelve a actualizar: ofrece abrir ASCV2 o repararlo (2.1).
+#
+# Variables (las usa el botón «Actualizar» de la propia app):
+#   ASCV2_DESTINO=/ruta/ASCV2   instalación que se actualiza, sin buscarla
+#   ASCV2_AUTO=1                sin preguntas (actualiza y vuelve a abrir ASCV2)
 set -euo pipefail
 
 UV_VERSION="0.11.32"
@@ -23,6 +28,7 @@ LOGTMP="${TMPDIR:-/tmp}/ascv2-instalacion.log"
 : >"$LOGTMP" 2>/dev/null || LOGTMP="/tmp/ascv2-instalacion.log"
 exec > >(/usr/bin/tee -ai "$LOGTMP") 2>&1
 ROOT=""
+AUTO="${ASCV2_AUTO:-0}"
 
 say()   { printf "\n\033[1;35m▸ %s\033[0m\n" "$1"; }
 ok()    { printf "  \033[32m✓\033[0m %s\n" "$1"; }
@@ -45,11 +51,34 @@ trap 'die "Error inesperado en la línea $LINENO del instalador. Copia las líne
 # Ventanas de macOS con alternativa en la Terminal si osascript falla (permisos, sesión remota…).
 ask_ok() {
   local r
+  [ "$AUTO" = 1 ] && return 0
   r="$(osascript -e "button returned of (display dialog \"$1\" buttons {\"Cancelar\", \"Continuar\"} default button \"Continuar\" with icon caution)" 2>/dev/null)" || r="?"
   [ "$r" = "Continuar" ] && return 0
   [ "$r" = "Cancelar" ] && return 1
   printf "%s\n¿Continuar? [s/N]: " "$1"; read -r r </dev/tty || r=""
   case "$r" in s|S|si|sí|SI|Sí) return 0 ;; *) return 1 ;; esac
+}
+# Pregunta de sí/no (por defecto «Sí»); en modo automático responde «No».
+preguntar_si() {
+  local r
+  [ "$AUTO" = 1 ] && return 1
+  r="$(osascript -e "button returned of (display dialog \"$1\" buttons {\"No\", \"Sí\"} default button \"Sí\" with icon note)" 2>/dev/null)" || r="?"
+  [ "$r" = "Sí" ] && return 0
+  [ "$r" = "No" ] && return 1
+  printf "%s [S/n]: " "$1"; read -r r </dev/tty || r=""
+  case "$r" in n|N|no|NO) return 1 ;; *) return 0 ;; esac
+}
+# Compara versiones «2.1.0» numéricamente: imprime -1, 0 o 1.
+vercmp() {
+  local IFS=. i a b
+  local -a A=($1) B=($2)
+  for i in 0 1 2 3; do
+    a="${A[$i]:-0}"; b="${B[$i]:-0}"; a="${a//[!0-9]/}"; b="${b//[!0-9]/}"
+    a=$((10#${a:-0})); b=$((10#${b:-0}))
+    if [ "$a" -lt "$b" ]; then echo -1; return; fi
+    if [ "$a" -gt "$b" ]; then echo 1; return; fi
+  done
+  echo 0
 }
 # Pide una carpeta: ventana de macOS o, si no se puede, escribiendo/arrastrando la ruta en la Terminal.
 pedir_carpeta() {
@@ -104,7 +133,11 @@ else
       if [ -f "$d/app/ascv2/__init__.py" ]; then FOUND="$d"; break; fi
     done
   fi
-  if [ -n "$FOUND" ]; then
+  if [ -n "$FOUND" ] && [ "$(vercmp "$(installed_version "$FOUND")" "$NEW_VERSION")" -ge 0 ]; then
+    # Ya tiene esta versión (o una más nueva): no se ofrece «Actualizar» (lo decide el paso siguiente).
+    ok "Encontrado ASCV2 $(installed_version "$FOUND") en $FOUND"
+    DEST="$FOUND"
+  elif [ -n "$FOUND" ]; then
     OLD_V="$(installed_version "$FOUND")"
     ok "Encontrado ASCV2 ${OLD_V:-?} en $FOUND"
     BTN="$(osascript -e "button returned of (display dialog \"Se ha encontrado ASCV2 ${OLD_V:-?} en:\n$FOUND\n\n¿Quieres actualizarlo a la versión $NEW_VERSION? Se conservan los modelos, tus vídeos y la configuración.\" buttons {\"Cancelar\", \"Instalar en otro sitio\", \"Actualizar\"} default button \"Actualizar\" with icon note)" 2>/dev/null)" || BTN="?"
@@ -128,10 +161,57 @@ else
   fi
 fi
 DEST="${DEST%/}"
-if [ "$(basename "$DEST")" = "ASCV2" ]; then ROOT="$DEST"; else ROOT="$DEST/ASCV2"; fi
+# Una instalación existente se actualiza en su sitio aunque su carpeta se haya renombrado.
+if [ "$(basename "$DEST")" = "ASCV2" ] || [ -f "$DEST/app/ascv2/__init__.py" ]; then ROOT="$DEST"; else ROOT="$DEST/ASCV2"; fi
+abrir_instalado() {  # Abre la instalación existente sin tocarla (crea el icono si falta).
+  if [ ! -d "$ROOT/ASCV2.app" ] || [ ! -f "$ROOT/Abrir ASCV2.command" ] || [ ! -d "$HOME/Applications/ASCV2.app" ]; then
+    say "Creando el icono de ASCV2"
+    /bin/bash "$ROOT/app/lanzador/crear_app.sh" "$ROOT" || warn "No se pudo crear el icono"
+    anadir_al_dock
+  fi
+  open "$ROOT/Abrir ASCV2.command" 2>/dev/null || warn "No se pudo abrir «Abrir ASCV2.command»"
+  ok "ASCV2 se está abriendo en otra ventana de Terminal."
+  echo "  La próxima vez no hace falta el instalador: abre ASCV2 con su icono (Dock, Launchpad o"
+  echo "  Aplicaciones) o con «ASCV2» dentro de $ROOT"
+  trap - ERR
+  guardar_registro
+  exit 0
+}
+anadir_al_dock() {  # Pregunta (una vez) si se añade el icono al Dock.
+  local APPU="$HOME/Applications/ASCV2.app"
+  [ -d "$APPU" ] || return 0
+  local DOCK
+  DOCK="$(defaults read com.apple.dock persistent-apps 2>/dev/null || true)"  # sin tubería: pipefail + grep -q
+  case "$DOCK" in *Applications/ASCV2.app*) return 0 ;; esac
+  if preguntar_si "¿Quieres el icono de ASCV2 en el Dock para abrirlo con un clic las próximas veces?"; then
+    defaults write com.apple.dock persistent-apps -array-add "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>$APPU</string><key>_CFURLStringType</key><integer>0</integer></dict></dict></dict>" \
+      && killall Dock 2>/dev/null && ok "Icono añadido al Dock" || warn "No se pudo añadir al Dock (arrástralo tú desde Aplicaciones)"
+  fi
+  return 0
+}
+
 if [ -f "$ROOT/app/ascv2/__init__.py" ]; then
   UPDATING=1
   OLD_V="$(installed_version "$ROOT")"
+  CMPV="$(vercmp "${OLD_V:-0}" "$NEW_VERSION")"
+  if [ "$CMPV" -ge 0 ] && [ "$AUTO" != 1 ] && [ "${ASCV2_REPARAR:-0}" != 1 ]; then
+    if [ "$CMPV" = 0 ]; then
+      MSG="ASCV2 $OLD_V ya está instalado y al día en:\n$ROOT\n\nNo hace falta actualizar. Para usarlo, abre el icono «ASCV2» (Dock, Launchpad o Aplicaciones).\n«Reparar» vuelve a copiar el programa sin tocar modelos ni vídeos."
+    else
+      MSG="En $ROOT hay una versión MÁS NUEVA ($OLD_V) que la de este instalador ($NEW_VERSION).\n\nNo se recomienda volver a una versión anterior."
+    fi
+    BTN="$(osascript -e "button returned of (display dialog \"$MSG\" buttons {\"Cancelar\", \"Reparar\", \"Abrir ASCV2\"} default button \"Abrir ASCV2\" with icon note)" 2>/dev/null)" || BTN="?"
+    if [ "$BTN" = "?" ]; then
+      printf "%b\n[A]brir ASCV2 · [r]eparar · [c]ancelar (Intro = abrir): " "$MSG"
+      read -r BTN </dev/tty || BTN=""
+      case "$BTN" in r|R) BTN="Reparar" ;; c|C) BTN="Cancelar" ;; *) BTN="Abrir ASCV2" ;; esac
+    fi
+    case "$BTN" in
+      "Abrir ASCV2") abrir_instalado ;;
+      Reparar) ok "Reparación: se vuelve a copiar el programa ($NEW_VERSION)" ;;
+      *) die "Cancelado: no se ha cambiado nada." ;;
+    esac
+  fi
   ok "Actualización: $ROOT (de la versión $OLD_V a la $NEW_VERSION; se conservan modelos, vídeos y configuración)"
 else
   ok "Instalación nueva en $ROOT (versión $NEW_VERSION)"
@@ -228,22 +308,24 @@ say "Creando el entorno principal desde uv.lock"
 ok "Entorno principal listo · ffmpeg portátil en runtime/bin"
 
 # 6. Lanzador, Spotlight y Time Machine ---------------------------------------------------------------
-say "Creando el lanzador «Abrir ASCV2»"
+say "Creando el icono «ASCV2» y el lanzador «Abrir ASCV2»"
 /bin/bash "$ROOT/app/lanzador/crear_app.sh" "$ROOT"
+anadir_al_dock
 touch "$ROOT/.metadata_never_index"
 tmutil addexclusion "$ROOT" 2>/dev/null && ok "Excluido de Time Machine" || warn "No se pudo excluir de Time Machine (hazlo desde el asistente)"
 
 cat >"$ROOT/LEEME.txt" <<'EOF'
 AI Studio Cinema V2 (ASCV2)
 ===========================
-· Para abrir: doble clic en «Abrir ASCV2» (Abrir ASCV2.command). Se abre una ventana de
-  Terminal y después el navegador en http://127.0.0.1:7861
+· Para abrir: el icono «ASCV2» (Dock, Launchpad, carpeta Aplicaciones o esta carpeta).
+  También vale doble clic en «Abrir ASCV2.command». Se abre una ventana de Terminal y
+  después el navegador en http://127.0.0.1:7861
 · Deja esa ventana de Terminal abierta mientras uses ASCV2 (puedes minimizarla con ⌘M).
   Para cerrar ASCV2: en la web, Ayuda → Cerrar ASCV2, o cierra esa ventana.
 · La primera vez te guía un asistente paso a paso.
 · Si algo falla, el error aparece en esa misma ventana. Registros: carpeta logs.
-· Para actualizar: descarga el zip nuevo y ejecuta «Instalar ASCV2»; detecta esta
-  instalación y la actualiza sin tocar modelos, vídeos ni configuración.
+· Para actualizar: en ASCV2, Ayuda → «Actualizar ASCV2» y elige el zip nuevo (o ejecuta
+  «Instalar ASCV2» del zip). No hace falta volver a ejecutar el instalador para abrirlo.
 · Antes de desconectar el disco: cierra ASCV2 y EXPULSA el disco.
 · Tus vídeos están en la carpeta «projects».
 · Documentación: carpeta app/docs (empieza por GUIA_USUARIO.md).
@@ -269,7 +351,8 @@ done
 if [ "$ESTADO" = "abierto" ]; then
   PUERTO="$(cat "$ROOT/runtime/servidor.port" 2>/dev/null || echo 7861)"
   ok "ASCV2 está abierto en http://127.0.0.1:$PUERTO/ (si el navegador no se abrió, copia esa dirección)"
-  echo "  La próxima vez: doble clic en «Abrir ASCV2» dentro de $ROOT"
+  echo "  La próxima vez NO uses el instalador: abre el icono «ASCV2» (Dock, Launchpad o"
+  echo "  Aplicaciones) o «ASCV2» dentro de $ROOT"
 else
   warn "ASCV2 no ha respondido (estado: $ESTADO). Últimas líneas de los registros:"
   echo "----- logs/lanzador.log -----"; tail -n 25 "$ROOT/logs/lanzador.log" 2>/dev/null || echo "(vacío)"
