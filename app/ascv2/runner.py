@@ -74,6 +74,9 @@ class GenParams:
     audio: dict[str, Any] | None = None
     subtitles: dict[str, Any] | None = None
     save_to: str | None = None  # 2.1: «predeterminada» | «propia» (ascv2/projects_dirs.py)
+    # 2.2 · Personajes en «Fotograma a fotograma» (ascv2/cast_pipeline.py) e idioma del texto mejorado
+    characters: dict[str, Any] | None = None
+    enhance_lang: str = "en"  # en | es
 
 
 def resolve_engine(p: GenParams) -> str:
@@ -242,28 +245,70 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         end_prepared = job / "end_prepared.png"
         fit_image(end_copy, end_prepared, st["width"], st["height"], p.fit_mode)
 
-    # 2) Prompt (mejora opcional)
+    if p.characters and p.workflow != "flf":
+        raise GenerationError("Los personajes son para «Fotograma a fotograma».")
+
+    # 2) Prompt (mejora opcional). Con personajes, la mejora solo toca la descripción de la escena:
+    # el diálogo y las acciones los escribe el planificador (por eso se pide «sin diálogos»).
     prompt_used = p.prompt.strip()
     enhance_info: dict = {"backend": None}
-    if p.enhance and not p.prompt_is_final:
+    if p.enhance and not p.prompt_is_final and (prompt_used or not p.characters):
         emit({"phase": "enhance", "message": "Mejorando el prompt…"})
         from ascv2.enhance import enhance as do_enhance
 
         prompt_used, enhance_info = do_enhance(
             prompt_used, p.enhance_backend, engine=engine_name, model_id=model_id, workflow=p.workflow,
             images=[str(prepared)] + ([str(end_prepared)] if end_prepared else []),
-            duration_s=st.get("duration_s"), external_audio=bool(p.audio))
+            duration_s=st.get("duration_s"), external_audio=_external_audio(p),
+            lang=p.enhance_lang)
+
+    # 2b) 2.2 · Personajes: colocar en los fotogramas, planificar, voces, hoja de referencia
+    cast_res = None
+    scene_text = prompt_used
+    if p.characters and not p.prompt_is_final:
+        from ascv2 import cast_pipeline
+
+        try:
+            cast_res = cast_pipeline.prepare(
+                job, p.characters, prompt=prompt_used, st=st, prepared=prepared, end_prepared=end_prepared,
+                model_id=model_id, engine_name=engine_name, seed=seed, max_frames=int(spec.get("max_frames") or 481),
+                frame_rule=spec["frame_rule"], emit=emit, cancel=cancel)
+        except Exception as e:
+            if cancel.is_set():
+                raise GenerationCancelled("Generación cancelada") from e
+            if isinstance(e, GenerationError):
+                raise
+            raise GenerationError(f"Personajes: {e}") from e
+        prepared, end_prepared = cast_res["prepared"], cast_res["end_prepared"]
+        prompt_used = cast_res["prompt"]
+        if cast_res["frames"] != st["frames"]:
+            st["frames"] = cast_res["frames"]
+            st["duration_s"] = round(st["frames"] / st["fps"], 2)
+            st["memory_risk"] = controls.memory_risk(engine_name, st["width"], st["height"], st["frames"])
     if not prompt_used:
         raise GenerationError("Escribe un texto que describa el movimiento.")
 
     # 3) Comando del motor
     out_mp4 = job / "video.mp4"
+    # Ficheros de personajes de una regeneración: se copian al trabajo nuevo (la traza solo guarda el nombre)
+    run_extra = dict(p.extra)
+    for k in ("audio", "sheet"):
+        v = run_extra.get(k)
+        if v and Path(v).parent.resolve() != job.resolve():
+            if not Path(v).is_file():
+                raise GenerationError(f"Falta el fichero {Path(v).name} del vídeo original: no se puede regenerar.")
+            shutil.copy2(v, job / Path(v).name)
+            run_extra[k] = str(job / Path(v).name)
+    if str(run_extra.get("ic_lora") or "").startswith("@"):
+        raise GenerationError("Falta la IC-LoRA «Ingredients»: instálala en el Gestor de modelos para regenerar "
+                              "este vídeo.")
     req = GenRequest(
         image=prepared, prompt=prompt_used, output=out_mp4, width=st["width"], height=st["height"],
         frames=st["frames"], seed=seed, steps=st["steps"], guide_scale=st["guide_scale"], fps=st["fps"],
         negative_prompt=p.negative_prompt, model_id=model_id, model_dir=model_dir, end_image=end_prepared,
-        extra={**p.extra, "mode": st["mode"], "low_ram": st["low_ram"],
-               "end_strength": float(p.end_strength) if end_prepared else None},
+        extra={**run_extra, "mode": st["mode"], "low_ram": st["low_ram"],
+               "end_strength": float(p.end_strength) if end_prepared else None,
+               **(cast_res["extra"] if cast_res else {})},
     )
     engine_cmd = engine.command(req)
     full_cmd = monitor.keep_awake_wrapper() + monitor.time_wrapper() + engine_cmd
@@ -272,6 +317,7 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
     mon = monitor.MemoryMonitor().start()
     env = paths.environ()
     env["PYTHONUNBUFFERED"] = "1"
+    env.update(engine.env_overrides(req))
     if engine_name == "demo":
         env["PYTHONPATH"] = os.pathsep.join([str(paths.app), env.get("PYTHONPATH", "")])
     t_gen = time.time()
@@ -367,7 +413,7 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
             "duration_s": st["duration_s"],
             "end_strength": float(p.end_strength) if end_prepared else None,
             "memory_risk": st["memory_risk"],
-            "extra": p.extra,
+            "extra": _extra_for_trace(req.extra, job, p.extra),
         },
         "prompt": {
             "original": p.prompt,
@@ -390,6 +436,17 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         "tag": p.tag,
         "job": _rel_job(job, paths),
     }
+    if cast_res:
+        trace["characters"] = cast_res["trace"]
+        trace["prompt"]["scene"] = scene_text  # descripción de la escena (mejorada si se pidió) antes del plan
+        if p.characters.get("comprobar"):
+            from ascv2 import cast_pipeline
+
+            try:
+                trace["characters"]["check"] = cast_pipeline.check(job, out_mp4, p.characters, emit, fps=st["fps"],
+                                                                     cancel=cancel)
+            except Exception as e:  # noqa: BLE001 - la comprobación nunca hace perder el vídeo
+                trace["characters"]["check"] = {"error": str(e)[:300]}
     config.write_json_atomic(job / "video.json", trace)
 
     # 4) 2.1 · Audio propio / narración y subtítulos (el motor ya terminó: su memoria está libre)
@@ -427,6 +484,34 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         trace = config.read_json(job / "video.json") or trace
     emit({"phase": "done", "message": "Vídeo listo", "job_dir": str(job), "trace": trace})
     return trace
+
+
+def _external_audio(p: "GenParams") -> bool | str:
+    """Qué sonido debe pedir la mejora: narración propia (silencio), diálogo del planificador o el del motor."""
+    if p.audio:
+        return True
+    if p.characters:
+        # Con voz de LTX el planificador escribe el diálogo: no pedir «solo sonido ambiente leve»
+        return "dialogue" if p.characters.get("voz") == "ltx" and p.characters.get("dialogo") else True
+    return False
+
+
+_ENGINE_EXTRA = ("pipeline", "segments", "audio", "sheet", "ic_lora")
+
+
+def _extra_for_trace(req_extra: dict, job: Path, user_extra: dict) -> dict:
+    """Lo que hace falta para regenerar: extra del usuario + vía y ficheros de personajes (relativos al job)."""
+    out = dict(user_extra)
+    for k in _ENGINE_EXTRA:
+        v = req_extra.get(k)
+        if v is None:
+            continue
+        if k in ("audio", "sheet"):
+            v = Path(v).name  # están dentro del job
+        if k == "ic_lora":
+            v = "@ltx25-ingredients"
+        out[k] = v
+    return out
 
 
 def _audio_params_for_trace(audio: dict | None) -> dict | None:
@@ -534,8 +619,21 @@ def params_from_trace(trace_path: Path) -> GenParams:
         raise GenerationError(f"No se pudo leer {trace_path}")
     job = trace_path.parent
     pr = t["params"]
+    extra = dict(pr.get("extra") or {})
+    for k in ("audio", "sheet"):
+        if extra.get(k):
+            extra[k] = str(job / Path(extra[k]).name)
+    if extra.get("ic_lora") == "@ltx25-ingredients":
+        from ascv2 import cast_pipeline
+
+        ing = cast_pipeline.INGREDIENTS_ID
+        extra["ic_lora"] = (str(manifest.model_path(ing) / manifest.model(ing)["file"])
+                            if manifest.is_installed(ing) else "@ltx25-ingredients")
+    composed = ((t.get("characters") or {}).get("composed") or {})
+    image_file = composed.get("inicio") or t["input_image"]["file"]
+    end_file = composed.get("final")
     return GenParams(
-        image=str(job / t["input_image"]["file"]),
+        image=str(job / image_file),
         prompt=t["prompt"]["used"],
         prompt_is_final=True,
         engine=t["engine"],
@@ -547,13 +645,14 @@ def params_from_trace(trace_path: Path) -> GenParams:
         seed=pr["seed"],
         negative_prompt=pr.get("negative_prompt"),
         fit_mode=pr.get("fit_mode", "auto"),
-        end_image=str(job / t["end_image"].replace("_prepared", "")) if t.get("end_image") else None,
+        end_image=(str(job / end_file) if end_file else
+                   str(job / t["end_image"].replace("_prepared", "")) if t.get("end_image") else None),
         workflow=t.get("workflow", "i2v"),
         end_strength=pr.get("end_strength") or 1.0,
         aspect=pr.get("aspect") or "auto",
         mode=pr.get("mode"),
         low_ram=pr.get("low_ram"),
-        extra=pr.get("extra") or {},
+        extra=extra,
     )
 
 

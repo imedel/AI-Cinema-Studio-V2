@@ -25,6 +25,8 @@ Cada fila: nombre, identificador, repositorio de origen (enlace), notas, **tama�
 | **Actualizar** | Busca una versión más nueva del modelo en su repositorio y la descarga. |
 | **Borrar** | Libera el espacio (habrá que descargarlo de nuevo para usarlo). |
 
+Modelos para **personajes** (2.2, opcionales): **FLUX.2 [klein] 4B** (≈ 16 GB, Apache-2.0, sin cuenta) crea retratos y vistas de referencia y coloca personajes en los fotogramas; **LTX-2.5 IC-LoRA Ingredients** (1,3 GB, requiere aceptar la licencia en Hugging Face y LTX-2.5 q8) mantiene la identidad con la hoja de referencia. Ver [Personajes](#/ayuda/personajes).
+
 Modelos de apoyo: **Qwen3-VL-4B** (mejora de texto mirando la foto, 3,1 GB), **Qwen3-4B** (mejora de texto sin ver la foto), **Qwen3-TTS Base / VoiceDesign** y **Whisper** (voces y subtítulos, ver [Voces](#/ayuda/voces)), tokenizador umT5 y Gemma 3 (codificadores de texto), DINOv2 y CLIP (métricas de evaluación).
 
 ## Tareas
@@ -33,7 +35,7 @@ Las descargas, verificaciones y preparaciones en curso, con barra de progreso, m
 
 ## Entornos y cuenta
 
-- **Entornos** (`core`, `wan`, `ltx`, `enhance`, `eval`, `tts`): cada motor tiene su propio entorno con versiones exactas (`uv.lock`), para que una actualización de un motor no rompa otro. Estado *listo* o el motivo.
+- **Entornos** (`core`, `wan`, `ltx`, `enhance`, `eval`, `tts`, `image`): cada motor tiene su propio entorno con versiones exactas (`uv.lock`), para que una actualización de un motor no rompa otro. Estado *listo* o el motivo.
 - **Preparar / reparar entornos**: instala o repara los entornos de los modelos instalados y hace las conversiones necesarias.
 - **Token de Hugging Face**: necesario para modelos con licencia que hay que aceptar (LTX-2.5, Gemma). Se guarda en el **llavero de macOS**, nunca en un fichero. **Borrar** lo elimina.
 - **Ejecutar prueba automática**: genera un vídeo mínimo con cada motor instalado para comprobar que todo funciona.

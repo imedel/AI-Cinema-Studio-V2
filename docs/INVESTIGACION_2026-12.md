@@ -43,6 +43,24 @@ Se descartaron:
 - **IndexTTS2** y **Chatterbox**: más pesados o con peor soporte del español en MLX.
 - **Irodori**, **Ming** y **MOSS**: centrados en el japonés o el chino.
 
+## 3. Personajes (versión 2.2, 14-12-2026)
+
+Pregunta: ¿cómo añadir personajes con nombre a «Fotograma a fotograma» que se animen, interactúen,
+hablen con la boca sincronizada y mantengan la identidad, sin salir de MLX en 24 GB?
+
+| Necesidad | Opción elegida | Alternativas descartadas y por qué |
+|---|---|---|
+| Identidad durante todo el vídeo | **IC-LoRA *Ingredients* de LTX-2.5** (oficial de Lightricks, 1,3 GB) con una hoja de referencia; `ic-lora` existe en la revisión fijada de `ltx-2-mlx` (comprobado en el código de la CLI, `fb838fb`), con `--image` para inicio y fin. Sin ella, nombres → descripción en un texto global y fotogramas como anclas. | Entrenar un LoRA por personaje (DreamBooth): horas de cómputo y más memoria por personaje. Adaptadores de identidad tipo IP-Adapter/PhotoMaker: no existen para LTX en MLX. |
+| Varias acciones en orden | **Prompt Relay** (`generate --segment`): un texto por franja de la línea de tiempo. | Un único texto largo: el modelo mezcla quién hace qué (se usa solo donde `--segment` no existe: `ic-lora` y `a2v`). |
+| Boca sincronizada con una voz propia | **`a2v`** de `ltx-2-mlx` guiado por la pista de diálogo sintetizada con Qwen3-TTS (voces guardadas), conservando inicio y fin con `--image`. | **LongCat-Video-Avatar-1.6**: solo inglés y chino, sin fotograma final y ≈ 11 GB más de codificador en 24 GB (ver sección 1). `--dfr` de `a2v`: ≈ 40 GB. |
+| Crear o completar fotos de referencia | **FLUX.2 [klein] 4B** con `mflux` 0.24.0 (Apache-2.0, 4 pasos, edición con varias referencias, ≈ 8,6 GB a 8 bits). | FLUX.2 [dev]: licencia no comercial. Qwen-Image-Edit: ≈ 20 000 M de parámetros, demasiado grande para 24 GB junto al resto. |
+| Medir la coherencia | **DINOv2** (ya instalado para la evaluación): coseno entre referencias y recortes de cada fotograma. | ArcFace/InsightFace: licencias de los pesos solo para investigación; DINOv2 es Apache-2.0. Es una medida **aproximada**. |
+| Cuántas fotos pedir | 3–6 según los usos (DreamBooth 3–5; PhotoMaker: más fotos variadas, mejor identidad; guía de *Ingredients*: frontal + vistas giradas). | — |
+
+Límites conocidos: sin probar todavía en el Mac (MLX real); con varios personajes que hablan, `a2v` no
+garantiza mover solo la boca de quien habla; la voz nativa de LTX es mejor en inglés; *Ingredients* es de
+acceso restringido y solo funciona con LTX-2.5.
+
 ## Referencias
 
 - Ficha de Qwen3-TTS: https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice (sección «Voice Design then Clone»)
@@ -54,3 +72,6 @@ Se descartaron:
 - MiniMax-H3 (licencia): https://www.minimax.io/news/minimax-h3-open-source, https://rits.shanghai.nyu.edu/ai/minimax-ships-h3-weights-with-the-us-and-eu-excluded/, https://pc.watch.impress.co.jp/docs/news/2129989.html
 - PAN2: https://huggingface.co/IFM/PAN2
 - ltx-2-mlx: https://github.com/dgrauet/ltx-2-mlx (commits #235, #244–#255)
+- IC-LoRA Ingredients: https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients
+- FLUX.2 [klein] 4B: https://huggingface.co/black-forest-labs/FLUX.2-klein-4B · mflux: https://pypi.org/project/mflux/
+- DreamBooth: https://arxiv.org/abs/2208.12242 · PhotoMaker: https://arxiv.org/abs/2312.04461 · DINOv2: https://arxiv.org/abs/2304.07193

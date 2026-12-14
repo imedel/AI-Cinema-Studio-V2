@@ -8,7 +8,10 @@ const S = {
   studio: { preset: "draft", engine: "", upload: null, uploadUrl: null, task: null, result: null,
     audio: { on: false, source: "voice", mode: "replace", fit: "extend", volume: 1 }, subs: { on: false, source: "auto", burn: true }, saveTo: null },
   voices: null,
-  flf: { flf: true, preset: "draft", upload: null, uploadUrl: null, endUpload: null, endUrl: null, endStrength: 1.0, task: null, result: null },
+  flf: { flf: true, preset: "draft", upload: null, uploadUrl: null, endUpload: null, endUrl: null, endStrength: 1.0, task: null, result: null,
+    // 2.2 · personajes en la escena
+    cast: { on: false, items: [], dialogo: [], interaccion: "", voz: "ltx", identidad: "auto", integrar: false, comprobar: false } },
+  chars: null,
 };
 
 // ---------- utilidades ----------
@@ -505,9 +508,10 @@ function settingsBody(ss) {
     seed: seedModeOf(ss) === "fixed" ? ss.seed ?? S.status.config.fixed_seed : -1,
     steps: ss.steps ?? null, guide_scale: ss.guide ?? null, negative_prompt: ss.neg || null,
     mode: ek === "ltx" ? ss.mode || null : null, low_ram: ek === "ltx" ? ss.lowRam !== false : null,
-    enhance: !!(ss.enhance ?? S.status.config.prompt_enhance),
+    enhance: !!(ss.enhance ?? S.status.config.prompt_enhance), enhance_lang: enhLang(ss),
   };
   if (ss.flf) Object.assign(body, { workflow: "flf", end_upload: ss.endUpload, end_strength: ss.endStrength || 1.0 });
+  if (castActive(ss)) body.characters = castBody(ss);
   if (ss.saveTo) body.save_to = ss.saveTo;
   if (!ss.flf && ss.audio && ss.audio.on) {
     const a = ss.audio;
@@ -543,13 +547,19 @@ function promptHtml(ss, chips, n) {
     <div class="row"><label class="check" style="margin:0"><input type="checkbox" id="enh" ${ss.enhance ?? S.status.config.prompt_enhance ? "checked" : ""}>
       <span>Mejorar el texto al generar <span class="pill ${en.best === "plantilla" ? "" : "ok"}">${esc(backendTxt)}</span></span></label>
       <span class="spacer"></span><button class="small" id="preview-enh">✨ Mejorar ahora y revisar</button></div>
+    <div class="row small"><span class="muted">Idioma del texto mejorado:</span>
+      <div class="seg" role="radiogroup" aria-label="Idioma del texto mejorado"><button type="button" data-elang="en" class="${enhLang(ss) === "en" ? "on" : ""}">Inglés <span class="faint">(recomendado)</span></button><button type="button" data-elang="es" class="${enhLang(ss) === "es" ? "on" : ""}">Español</button></div></div>
+    <p class="help">Inglés rinde mejor: los modelos de vídeo se entrenaron con descripciones en inglés. Español es útil para leer y retocar el texto con comodidad (los modelos lo entienden, aunque pueden seguirlo algo peor). Lo que pongas entre comillas como diálogo se queda en su idioma.</p>
     <p class="small muted" id="enhstyle"></p>
     ${en.vlm_installed ? "" : `<div class="note small">Para que la mejora <b>mire tu foto</b> (como los mejoradores oficiales de Wan y LTX), instala el modelo de visión Qwen3-VL-4B (3,1 GB, una vez). <button class="small" id="dl-vlm">Descargar ahora</button></div>`}
     <div id="enhout"></div>`;
 }
 
+function enhLang(ss) { return ss.enhLang || S.status.config.enhance_lang || "en"; }
+
 function wirePrompt(ss) {
   const en = S.status.enhance || {};
+  $$("[data-elang]").forEach((b) => (b.onclick = () => { ss.enhLang = b.dataset.elang; $$("[data-elang]").forEach((x) => x.classList.toggle("on", x === b)); if (ss.cast && ss.cast.on && $("#castbox")) drawCast(ss); }));
   const updStyle = () => {
     const ek = engineKey(ss);
     const sid = ss.flf ? "flf" : ek === "ltx" ? ((S.status.engines.ltx?.model || "").startsWith("ltx25") ? "ltx25" : "ltx23") : ["fastwan", "wan14b"].includes(ek) ? ek : "wan5b";
@@ -566,7 +576,7 @@ function wirePrompt(ss) {
     $("#enhout").innerHTML = '<div class="note small">Mejorando… (la primera vez el modelo tarda en cargar)</div>';
     const est = await api("/api/estimate", { method: "POST", json: settingsBody(ss) }).catch(() => null);
     const r = await api("/api/enhance", { method: "POST", json: { prompt: $("#prompt").value, engine: engineKey(ss), preset: ss.preset, workflow: ss.flf ? "flf" : "i2v", upload: ss.upload, end_upload: ss.flf ? ss.endUpload : null,
-      duration_s: est ? est.duration_s : null, external_audio: !!(ss.audio && ss.audio.on) } });
+      duration_s: est ? est.duration_s : null, external_audio: !!(ss.audio && ss.audio.on) || castActive(ss), lang: enhLang(ss) } });
     const how = { vlm: "mirando la foto", llm: "LLM de texto (sin ver la foto)", plantilla: "plantilla" }[r.info.backend] || r.info.backend;
     $("#enhout").innerHTML = `<div class="note small"><b>Texto mejorado</b> <span class="faint">(${esc(how)} · skill ${esc(r.info.skill_name || r.info.skill || "")}${r.info.duration_s ? ` · ${fmtNum(r.info.duration_s)} s` : ""})</span><br><span id="enhtext">${esc(r.prompt)}</span>
       <div class="row" style="margin-top:8px"><button class="small primary" id="useenh">Usar este texto</button><span class="faint">Lo pondrá en la casilla para que puedas retocarlo; se enviará tal cual.</span></div></div>`;
@@ -760,6 +770,7 @@ async function renderFlf() {
       <div class="row"><button class="small ghost" id="swap" ${ss.upload && ss.endUpload ? "" : "disabled"}>⇄ Intercambiar</button>
         <span class="small muted">Funciona mejor si las dos fotos son de la misma escena o del mismo sujeto. Si tienen distinta proporción, el final se ajusta a la del inicio.</span></div>
       ${promptHtml(ss, FLF_CHIPS, 2)}
+      <div id="castbox" class="stack"></div>
       <h2>3 · Calidad y fidelidad</h2>
       <div class="row"><div class="seg" role="radiogroup">
         <button data-preset="draft" class="${ss.preset === "draft" ? "on" : ""}">⚡ Borrador</button>
@@ -781,10 +792,11 @@ async function renderFlf() {
   $$("[data-preset]").forEach((b) => (b.onclick = () => { ss.preset = b.dataset.preset; ss.resolution = null; ss.steps = null; renderFlf(); }));
   $$("[data-str]").forEach((b) => (b.onclick = () => { ss.endStrength = +b.dataset.str; $$("[data-str]").forEach((x) => x.classList.toggle("on", x === b)); }));
   if (ready) wireSettings(ss, renderFlf);
+  drawCast(ss);
   $("#go").onclick = (ev) => guard(async () => {
     ss.prompt = $("#prompt").value;
     if (!ss.upload || !ss.endUpload) throw new Error("Sube los dos fotogramas: el inicial y el final");
-    if (!ss.prompt.trim()) throw new Error("Describe qué pasa entre los dos fotogramas");
+    if (!ss.prompt.trim() && !castActive(ss)) throw new Error("Describe qué pasa entre los dos fotogramas");
     const t = await api("/api/generate", { method: "POST", json: settingsBody(ss) });
     ss.task = t.id; ss.result = null; drawOut(ss);
   }, ev.target);
@@ -806,7 +818,7 @@ async function drawOut(ss) {
       const p = t.progress || {};
       const pct = p.total ? (100 * p.step) / p.total : 0;
       const el = t.started_at ? (Date.now() / 1000 - t.started_at) : 0;
-      const phase = { env: "Preparando entorno", preprocess: "Preparando imagen", enhance: "Mejorando texto", generate: "Generando", audio: "Audio y subtítulos", export: "Exportando formatos", release: "Liberando memoria", done: "Terminado" }[p.phase] || "En cola";
+      const phase = { env: "Preparando entorno", preprocess: "Preparando imagen", enhance: "Mejorando texto", compose: "Colocando personajes", plan: "Planificando la escena", voices: "Voces de los personajes", check: "Comprobando coherencia", generate: "Generando", audio: "Audio y subtítulos", export: "Exportando formatos", release: "Liberando memoria", done: "Terminado" }[p.phase] || "En cola";
       $("#out").innerHTML = `<h2>${t.state === "error" ? "No se pudo generar" : t.state === "cancelled" ? "Cancelado" : "Generando tu vídeo…"}</h2>
         ${t.state === "error" ? `<div class="note err">${esc(t.error)}</div><div class="log">${esc((t.log || []).slice(-15).join("\n"))}</div>` :
         t.state === "cancelled" ? '<p class="muted">Se ha detenido la generación.</p>' :
@@ -880,6 +892,7 @@ function resultHtml(t, cat, { compact = false } = {}) {
       <dt>Tiempo</dt><dd>${secs(t.timing.total_s)}${t.timing.per_step_s ? ` · ${t.timing.per_step_s.toFixed(1)} s/paso` : ""}</dd>
       <dt>Memoria</dt><dd>pico ${gb(mem.peak_footprint_bytes || mem.max_rss_bytes)} · presión ${dotHtml(mem.pressure_max || "unknown")} ${pressureTxt[mem.pressure_max] || "—"} · swap +${gb(mem.swap_increase_bytes || 0)}</dd>
       <dt>Texto usado</dt><dd class="small">${esc(t.prompt.used)}${enhTxt ? ` <span class="pill">${esc(enhTxt)}</span>` : ""}</dd>
+      ${t.characters ? castResultHtml(t) : ""}
       ${t.comparison_with_original ? `<dt>Comparación</dt><dd>${t.comparison_with_original.identical_bytes ? "Idéntico bit a bit ✓" : t.comparison_with_original.identical_pixels ? "Píxeles idénticos ✓" : `PSNR ${t.comparison_with_original.psnr_db} dB`}</dd>` : ""}
     </dl>${(mem.flags || []).length ? `<div class="note warn">Aviso de memoria: ${esc(mem.flags.join(", "))}. Prueba una resolución menor, menos duración o un modelo q4.</div>` : ""}`}`;
 }
@@ -914,6 +927,206 @@ async function drawResult(ss) {
     const fresh = await fetch(`/files/${t.job}/video.json`, { cache: "no-store" }).then((r) => r.json()).catch(() => null);
     if (fresh) { ss.result = fresh; drawResult(ss); }
   });
+}
+
+// =====================================================================
+// 2.2 · PERSONAJES (Fotograma a fotograma)
+// =====================================================================
+async function charsData(force = false) { if (!S.chars || force) S.chars = await api("/api/characters"); return S.chars; }
+const lvlPill = { ok: "ok", warn: "warn", err: "err" };
+function castActive(ss) { return !!(ss.flf && ss.cast && ss.cast.on && ss.cast.items.length); }
+function castBody(ss) {
+  const c = ss.cast; const ids = new Set(c.items.map((x) => x.id));
+  return { cast: c.items.map((x) => ({ id: x.id, entrada: x.entrada || "ambos", accion: x.accion || "" })),
+    dialogo: c.dialogo.filter((d) => ids.has(d.id) && (d.texto || "").trim()), interaccion: c.interaccion || "",
+    voz: c.voz, identidad: c.identidad, integrar: !!c.integrar, comprobar: !!c.comprobar, lang: enhLang(ss) };
+}
+function charThumb(ch, size = 56) {
+  const r = (ch.refs || []).find((x) => x.view === "frontal") || (ch.refs || [])[0];
+  return r ? `<img src="${esc(r.url)}" alt="" style="width:${size}px;height:${size}px;object-fit:cover;border-radius:10px">`
+    : `<div style="width:${size}px;height:${size}px;border-radius:10px;display:grid;place-items:center;background:var(--bg-2);border:1px dashed var(--border-2)">🎭</div>`;
+}
+
+async function drawCast(ss) {
+  const box = $("#castbox"); if (!box) return;
+  const c = ss.cast;
+  let cd;
+  try { cd = await charsData(); } catch (e) { box.innerHTML = `<div class="note err small">${esc(e.message)}</div>`; return; }
+  const all = cd.characters; const byId = Object.fromEntries(all.map((x) => [x.id, x]));
+  c.items = c.items.filter((x) => byId[x.id]);
+  const inScene = (id) => c.items.some((x) => x.id === id);
+  const m = cd.models; const ltx25 = (S.status.engines.ltx?.model || "").startsWith("ltx25");
+  const lib = all.map((ch) => `<div class="slot" style="display:flex;gap:10px;align-items:center">
+      ${charThumb(ch)}<div style="flex:1;min-width:0"><b>${esc(ch.name)}</b>${ch.rol ? ` <span class="faint">· ${esc(ch.rol)}</span>` : ""}
+        <div><span class="pill ${lvlPill[ch.advice.level]}" title="${esc(ch.advice.summary)}">${ch.advice.have}/${ch.advice.recommended} imágenes</span>${ch.voice_id ? ' <span class="pill">🗣 voz</span>' : ""}</div>
+        <div class="row" style="margin-top:6px;gap:6px"><label class="check small" style="margin:0"><input type="checkbox" data-incast="${esc(ch.id)}" ${inScene(ch.id) ? "checked" : ""}> En la escena</label>
+          <button class="small ghost" data-editch="${esc(ch.id)}">Editar</button></div></div></div>`).join("");
+  const items = c.items.map((it) => { const ch = byId[it.id]; return `<div class="row" style="align-items:flex-start">
+      <div style="width:150px" class="row">${charThumb(ch, 36)}<b>${esc(ch.name)}</b></div>
+      <div><label class="small">¿Cuándo aparece?</label><select data-entrada="${esc(it.id)}">${Object.entries(cd.entradas).map(([k, v]) => `<option value="${k}" ${it.entrada === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
+      <div style="flex:1;min-width:200px"><label class="small">Qué hace (opcional)</label><input data-accion="${esc(it.id)}" value="${esc(it.accion || "")}" placeholder="${enhLang(ss) === "es" ? "Ej.: se acerca a Luis y le da la mano" : "Ej.: walks up to Luis and shakes his hand"}"></div></div>`; }).join("");
+  const opts = (sel) => c.items.map((it) => `<option value="${esc(it.id)}" ${sel === it.id ? "selected" : ""}>${esc(byId[it.id].name)}</option>`).join("");
+  const dlg = c.dialogo.map((d, i) => `<div class="row"><select data-dlgid="${i}" style="max-width:170px">${opts(d.id)}</select>
+      <input data-dlgtxt="${i}" value="${esc(d.texto || "")}" placeholder="Lo que dice (≈2,5 palabras por segundo)" style="flex:1;min-width:220px" maxlength="300">
+      <button class="small ghost" data-dlgdel="${i}" aria-label="Quitar frase">✕</button></div>`).join("");
+  const seg = (name, obj, cur, disabled = {}) => `<div class="seg" role="radiogroup">${Object.entries(obj).map(([k, v]) => `<button type="button" data-${name}="${k}" class="${cur === k ? "on" : ""}" ${disabled[k] ? "disabled" : ""}>${esc(v)}</button>`).join("")}</div>`;
+  box.innerHTML = `<h2>🎭 Personajes <span class="faint small">(opcional)</span></h2>
+    <label class="check"><input type="checkbox" id="cast-on" ${c.on ? "checked" : ""}> <span>Añadir personajes con nombre que aparecen en el vídeo, se mueven, interactúan e incluso hablan con la boca sincronizada</span></label>
+    ${!c.on ? "" : `
+    <p class="small muted" style="margin:0">Crea un personaje una vez (nombre, aspecto y unas fotos de referencia) y queda guardado para otros vídeos. Marca <b>En la escena</b> los que quieras (hasta ${cd.catalog.max_cast}). Las relaciones se guardan <b>por nombre</b> y deciden cómo interactúan.</p>
+    <div class="slots">${lib}<button class="slot" id="newch" style="min-height:90px;cursor:pointer">＋ Crear personaje</button></div>
+    ${c.items.length ? `<div class="stack"><h3 style="margin:8px 0 0">En la escena</h3>${items}
+      <h3 style="margin:8px 0 0">Diálogo <span class="faint small">(en orden de turno)</span></h3>${dlg || '<p class="small faint" style="margin:0">Sin frases: los personajes solo actúan.</p>'}
+      <div class="row"><button class="small" id="dlgadd">＋ Añadir frase</button></div>
+      <div><label>¿Cómo interactúan? <span class="faint">(opcional, puedes usar los nombres)</span></label>
+        <textarea id="castint" rows="2" placeholder="${enhLang(ss) === "es" ? "Ej.: Luis entra, saluda a Ana y ella le enseña el resultado en el espejo" : "Ej.: Luis comes in, greets Ana and she shows him the result in the mirror"}">${esc(c.interaccion || "")}</textarea>
+        <p class="help">Escribe las acciones y la interacción en el idioma del texto (${enhLang(ss) === "es" ? "español" : "inglés"}, lo eliges en «Mejorar el texto»): se copian tal cual dentro del texto del modelo. Si no escribes nada, ASCV2 decide la interacción por las relaciones de cada personaje (amigos, pareja, profesional y cliente…) y por su papel (quien presenta o atiende lleva la conversación).</p></div>
+      <div><label>Voz</label>${seg("voz", cd.voice_modes, c.voz)}
+        <p class="help">${c.voz === "guardada" ? "Cada frase se dice con la voz asignada en la ficha del personaje (pestaña Voces). El vídeo se genera guiado por ese audio, así la boca se mueve sincronizada. Con varios personajes, el modelo no garantiza que mueva solo la boca correcta: funciona mejor con quien habla de cara a cámara." : c.voz === "ltx" ? "LTX genera la voz y la boca a la vez a partir de la frase entre comillas (sincronía nativa). Suena mejor en inglés; para una voz fiel en español usa «Voces guardadas»." : "Sin audio de diálogo: solo gestos."}</p></div>
+      <div><label>Coherencia de los personajes</label>${seg("ident", cd.identity_modes, c.identidad, { ingredients: !(m.ingredients && ltx25) })}
+        <p class="help">${m.ingredients && ltx25 ? "Hoja de referencia: une las fotos de todos los personajes en una lámina y el modelo la consulta durante todo el vídeo (IC-LoRA «Ingredients» de Lightricks). Es lo que mejor mantiene cara, pelo y ropa." : `Para la hoja de referencia instala LTX-2.5 q8 y la IC-LoRA «Ingredients» (1,3 GB) en el <a href="#/modelos">Gestor de modelos</a>. Sin ella, la identidad se mantiene con los dos fotogramas y la descripción del aspecto (mejor si los personajes ya están en los fotogramas).`}</p></div>
+      <label class="check"><input type="checkbox" id="castcomp" ${c.integrar ? "checked" : ""} ${m.flux ? "" : "disabled"}> <span>Colocar a los personajes en los fotogramas con FLUX.2 <span class="faint">(si tus fotos no los incluyen)</span>${m.flux ? "" : ' · <button class="small" id="dlflux">Descargar FLUX.2 [klein] 4B · 16 GB</button>'}</span></label>
+      <label class="check"><input type="checkbox" id="castchk" ${c.comprobar ? "checked" : ""} ${m.dino ? "" : "disabled"}> <span>Comprobar la coherencia al terminar <span class="faint">(parecido con las referencias a lo largo del vídeo${m.dino ? "" : "; necesita DINOv2 del Gestor de modelos"})</span></span></label>
+      <div class="row"><button id="planbtn">🗺 Ver el plan de la escena</button><span class="small faint">Tramos, tiempos y cómo interactúan, sin generar.</span></div>
+      <div id="planout"></div></div>` : '<p class="small faint">Marca al menos un personaje «En la escena».</p>'}`}`;
+  $("#cast-on").onchange = () => { c.on = $("#cast-on").checked; drawCast(ss); };
+  if (!c.on) return;
+  $("#newch").onclick = () => newCharacter(ss);
+  $$("[data-editch]").forEach((b) => (b.onclick = () => openCharEditor(b.dataset.editch, ss)));
+  $$("[data-incast]").forEach((b) => (b.onchange = () => {
+    const id = b.dataset.incast;
+    if (b.checked) { if (c.items.length >= cd.catalog.max_cast) { b.checked = false; return toast(`Como máximo ${cd.catalog.max_cast} personajes por vídeo`, "err"); } c.items.push({ id, entrada: "ambos", accion: "" }); }
+    else { c.items = c.items.filter((x) => x.id !== id); c.dialogo = c.dialogo.filter((d) => d.id !== id); }
+    drawCast(ss);
+  }));
+  $$("[data-entrada]").forEach((el) => (el.onchange = () => { c.items.find((x) => x.id === el.dataset.entrada).entrada = el.value; }));
+  $$("[data-accion]").forEach((el) => (el.oninput = () => { c.items.find((x) => x.id === el.dataset.accion).accion = el.value; }));
+  $$("[data-dlgid]").forEach((el) => (el.onchange = () => { c.dialogo[+el.dataset.dlgid].id = el.value; }));
+  $$("[data-dlgtxt]").forEach((el) => (el.oninput = () => { c.dialogo[+el.dataset.dlgtxt].texto = el.value; }));
+  $$("[data-dlgdel]").forEach((el) => (el.onclick = () => { c.dialogo.splice(+el.dataset.dlgdel, 1); drawCast(ss); }));
+  $("#dlgadd")?.addEventListener("click", () => {
+    const last = c.dialogo[c.dialogo.length - 1]; const ids = c.items.map((x) => x.id);
+    const next = last ? ids[(ids.indexOf(last.id) + 1) % ids.length] : ids[0];  // alterna turnos
+    c.dialogo.push({ id: next, texto: "" }); drawCast(ss);
+  });
+  $("#castint")?.addEventListener("input", (e) => (c.interaccion = e.target.value));
+  $$("[data-voz]").forEach((b) => (b.onclick = () => { c.voz = b.dataset.voz; drawCast(ss); }));
+  $$("[data-ident]").forEach((b) => (b.onclick = () => { c.identidad = b.dataset.ident; drawCast(ss); }));
+  $("#castcomp")?.addEventListener("change", (e) => (c.integrar = e.target.checked));
+  $("#castchk")?.addEventListener("change", (e) => (c.comprobar = e.target.checked));
+  $("#dlflux")?.addEventListener("click", (ev) => guard(async () => { ev.preventDefault(); await api("/api/models/download", { method: "POST", json: { ids: ["flux2-klein-4b"] } }); toast("Descarga de FLUX.2 iniciada (Gestor de modelos)", "ok"); ev.target.disabled = true; }, ev.target));
+  $("#planbtn")?.addEventListener("click", (ev) => guard(async () => {
+    if (!ss.upload || !ss.endUpload) throw new Error("Sube primero los dos fotogramas");
+    ss.prompt = $("#prompt").value;
+    const r = await api("/api/characters/plan", { method: "POST", json: { ...settingsBody(ss), characters: castBody(ss) } });
+    drawPlan(ss, r);
+  }, ev.target));
+}
+
+function drawPlan(ss, r) {
+  const pl = r.plan; const out = $("#planout"); if (!out) return;
+  const via = { generate: "Prompt Relay por tramos (generate)", "ic-lora": "Hoja de referencia (IC-LoRA Ingredients)", a2v: "Guiado por el audio del diálogo (a2v, sincronía labial)" }[pl.pipeline] || pl.pipeline;
+  out.innerHTML = `<div class="note small"><b>Plan de la escena</b> · ${esc(via)}<br><span class="muted">${esc(pl.pipeline_why)}</span>
+    ${pl.styles.length ? `<br>Interacción: ${pl.styles.map((s) => `<b>${esc(s.between.join(" ↔ "))}</b>: ${esc(s.relation_label)} (lleva la conversación ${esc(s.leads)})`).join(" · ")}` : ""}
+    <div class="table-wrap"><table style="margin-top:8px"><thead><tr><th>Tiempo</th><th>Quién</th><th>Lo que recibe el modelo</th></tr></thead><tbody>
+    ${pl.segments.map((s) => `<tr><td class="mono">${fmtNum(s.start_s)}–${fmtNum(s.end_s)} s</td><td>${esc(s.speaker || "—")}</td><td class="small">${esc(s.text)}</td></tr>`).join("")}</tbody></table></div>
+    <p class="small faint" style="margin:6px 0 0">Los nombres se sustituyen por el aspecto: el modelo no sabe quién es «${esc(pl.cast[0].name)}», pero sí cómo es. Texto global: ${esc(pl.global_prompt)}</p>
+    ${pl.warnings.map((w) => `<div class="note warn small" style="margin-top:6px">${esc(w)}</div>`).join("")}
+    ${pl.suggested_duration_s ? `<div class="row" style="margin-top:6px"><button class="small primary" id="usedur">Usar ${pl.suggested_duration_s} s</button></div>` : ""}</div>`;
+  $("#usedur")?.addEventListener("click", () => { ss.sec = pl.suggested_duration_s; renderFlf(); toast(`Duración: ${pl.suggested_duration_s} s`, "ok"); });
+}
+
+function castResultHtml(t) {
+  const ch = t.characters; const pl = ch.plan || {}; const chk = ch.check;
+  const via = { generate: "Prompt Relay por tramos", "ic-lora": "hoja de referencia (Ingredients)", a2v: "guiado por el audio (sincronía labial)" }[ch.pipeline] || ch.pipeline;
+  return `<dt>Personajes</dt><dd>${(pl.cast || []).map((c) => esc(c.name)).join(", ")} · ${esc(via)}${ch.sheet ? ` · <a href="/files/${esc(t.job)}/${esc(ch.sheet.file)}" target="_blank">hoja de referencia</a>` : ""}${ch.dialogue_audio ? ` · <a href="/files/${esc(t.job)}/${esc(ch.dialogue_audio.file)}" target="_blank">pista de diálogo</a>` : ""}${ch.composed ? ` · <span class="pill">colocados con FLUX.2</span>` : ""}</dd>
+    ${chk ? `<dt>Coherencia</dt><dd class="small">${chk.skipped ? esc(chk.skipped) : chk.error ? `No se pudo comprobar: ${esc(chk.error)}` : (chk.advice || []).map(esc).join("<br>")}</dd>` : ""}`;
+}
+
+async function newCharacter(ss) {
+  const d = modal("Crear personaje", `<div class="stack"><div><label>Nombre</label><input id="nchname" maxlength="40" placeholder="Ej.: Ana"></div>
+    <p class="small muted">El nombre lo identifica en los diálogos y en las relaciones (debe ser único). Después añadirás su aspecto y sus fotos.</p>
+    <button class="primary" id="nchgo">Crear y continuar</button></div>`);
+  $("#nchname", d).focus();
+  $("#nchgo", d).onclick = (ev) => guard(async () => {
+    const ch = await api("/api/characters", { method: "POST", json: { name: $("#nchname", d).value } });
+    d.close(); await charsData(true); openCharEditor(ch.id, ss);
+  }, ev.target);
+}
+
+async function openCharEditor(cid, ss) {
+  const [cd, vd] = await Promise.all([charsData(true), voicesData().catch(() => ({ voices: [] }))]);
+  let ch = await api(`/api/characters/${encodeURIComponent(cid)}`);
+  const cat = cd.catalog; const others = cd.characters.filter((x) => x.id !== cid);
+  const d = modal(`Personaje · ${ch.name}`, `<div id="chedit"></div>`);
+  const redraw = () => {
+    const a = ch.advice;
+    $("#chedit", d).innerHTML = `<div class="grid two"><div class="stack">
+      <div><label>Nombre</label><input id="chname" maxlength="40" value="${esc(ch.name)}"></div>
+      <div><label>Aspecto <span class="faint">(cómo es y qué ropa lleva)</span></label><textarea id="chasp" rows="3" maxlength="600" placeholder="Ej.: mujer de unos 35 años, pelo castaño rizado hasta los hombros, bata blanca de clínica">${esc(ch.aspecto)}</textarea></div>
+      <div><label>Aspecto en inglés <span class="faint">(opcional, recomendado)</span></label><textarea id="chaspen" rows="2" maxlength="600" placeholder="woman in her thirties with shoulder-length curly brown hair, white clinic coat">${esc(ch.aspecto_en)}</textarea>
+        <p class="help">El modelo no conoce el nombre: en el vídeo se le nombra por este aspecto. En inglés lo entiende mejor.</p></div>
+      <div class="fields"><div><label>Papel</label><input id="chrol" list="chroles" maxlength="40" value="${esc(ch.rol)}"><datalist id="chroles">${cat.roles.map((r) => `<option value="${esc(r)}">`).join("")}</datalist></div>
+        <div><label>Voz (pestaña Voces)</label><select id="chvoice"><option value="">— sin voz —</option>${(vd.voices || []).filter((v) => !v.draft).map((v) => `<option value="${esc(v.id)}" ${ch.voice_id === v.id ? "selected" : ""}>${esc(v.name)} · ${esc(v.lang)}</option>`).join("")}</select></div></div>
+      <div><label>Personalidad <span class="faint">(opcional)</span></label><input id="chpers" maxlength="300" value="${esc(ch.personalidad)}" placeholder="Ej.: cercana, tranquila, sonríe a menudo"></div>
+      <div><label>Relación con otros personajes <span class="faint">(por nombre)</span></label>
+        ${others.length ? others.map((o) => `<div class="row small"><span style="width:120px">${esc(o.name)}</span><select data-rel="${esc(o.name)}"><option value="">— sin definir —</option>${Object.entries(cat.relations).map(([k, v]) => `<option value="${k}" ${ch.relaciones[o.name] === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>`).join("") : '<p class="small faint" style="margin:0">Crea más personajes para relacionarlos.</p>'}</div>
+      <div><label>¿Qué va a hacer en los vídeos?</label><div class="exports">${Object.entries(cat.uses).map(([k, v]) => `<label class="check small exp"><input type="checkbox" data-uso="${k}" ${ch.usos.includes(k) ? "checked" : ""}> ${esc(v)}</label>`).join("")}</div></div>
+      <label class="check small"><input type="checkbox" id="chconsent" ${ch.consent ? "checked" : ""}> <span>Si es una persona real, tengo su permiso para usar su imagen${ch.voice_id ? " y su voz" : ""}.</span></label>
+      <div class="row"><button class="primary" id="chsave">Guardar</button><span class="spacer"></span><button class="danger small" id="chdel">Borrar personaje</button></div></div>
+    <div class="stack">
+      <div class="note ${a.level === "ok" ? "" : a.level === "err" ? "err" : "warn"} small"><b>Imágenes de referencia: ${a.have} de ${a.recommended} recomendadas</b> <span class="faint">(mínimo ${a.minimum}, máximo ${a.maximum})</span><br>${esc(a.summary)}
+        <ul style="margin:6px 0 0;padding-left:18px">${a.needed_views.map((v) => `<li>${v.ok ? "✓" : "✗"} <b>${esc(v.label)}</b> — <span class="muted">${esc(v.why)}</span></li>`).join("")}</ul>
+        ${a.issues.length ? `<ul style="margin:6px 0 0;padding-left:18px">${a.issues.map((i) => `<li>${i.level === "err" ? "⛔" : "⚠"} ${esc(i.text)}</li>`).join("")}</ul>` : ""}</div>
+      <div class="slots">${ch.refs.map((r) => `<div class="slot"><img src="${esc(r.url)}" alt="" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px">
+          <select data-rview="${esc(r.file)}" class="small">${Object.entries(cat.views).map(([k, v]) => `<option value="${k}" ${r.view === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
+          <div class="row small between"><span class="faint">${r.width}×${r.height}${r.generated ? " · IA" : ""}</span><button class="small ghost" data-rdel="${esc(r.file)}" aria-label="Quitar imagen">✕</button></div></div>`).join("")}</div>
+      ${ch.refs.length < cat.max_refs ? `<div class="row"><select id="newview">${Object.entries(cat.views).map(([k, v]) => `<option value="${k}" ${a.missing_views[0] === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
+        <button id="addref">＋ Subir imagen</button><input type="file" id="reffile" accept="image/*" hidden></div>` : ""}
+      <div class="row"><button class="small" id="genport" ${cd.models.flux ? "" : "disabled"}>✨ Crear retrato desde el aspecto</button>
+        <button class="small" id="genviews" ${cd.models.flux && ch.refs.length && a.missing_views.length ? "" : "disabled"}>✨ Crear las vistas que faltan</button></div>
+      <p class="help">${cd.models.flux ? "FLUX.2 [klein] crea la imagen en tu Mac (unos segundos por imagen). Las imágenes creadas con IA se marcan como «IA»." : "Para crear imágenes con IA instala FLUX.2 [klein] 4B (16 GB, sin cuenta) en el Gestor de modelos."}</p>
+      <div id="chtask"></div>
+      <details class="small"><summary>Consejos y fuentes</summary><ul>${a.tips.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+        <ul>${a.sources.map((s) => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.label)}</a></li>`).join("")}</ul></details></div></div>`;
+    const E = (sel) => $(sel, d);
+    const collect = () => ({ name: E("#chname").value, aspecto: E("#chasp").value, aspecto_en: E("#chaspen").value, rol: E("#chrol").value,
+      personalidad: E("#chpers").value, voice_id: E("#chvoice").value || null, consent: E("#chconsent").checked,
+      usos: $$("[data-uso]", d).filter((x) => x.checked).map((x) => x.dataset.uso),
+      relaciones: Object.fromEntries($$("[data-rel]", d).filter((x) => x.value).map((x) => [x.dataset.rel, x.value])) });
+    const save = async () => { ch = await api(`/api/characters/${encodeURIComponent(cid)}`, { method: "POST", json: collect() }); await charsData(true); };
+    E("#chsave").onclick = (ev) => guard(async () => { await save(); toast("Personaje guardado", "ok"); redraw(); drawCast(ss); }, ev.target);
+    $$("[data-uso]", d).forEach((x) => (x.onchange = () => guard(async () => { await save(); redraw(); })));
+    E("#chdel").onclick = (ev) => guard(async () => {
+      if (!confirm(`¿Borrar «${ch.name}» y sus imágenes? No se puede deshacer.`)) return;
+      await api(`/api/characters/${encodeURIComponent(cid)}`, { method: "DELETE" }); await charsData(true); d.close(); drawCast(ss);
+    }, ev.target);
+    E("#addref")?.addEventListener("click", () => {
+      if (!E("#chconsent").checked) return toast("Marca primero que tienes permiso para usar la imagen (si es una persona real)", "err");
+      E("#reffile").click();
+    });
+    E("#reffile")?.addEventListener("change", () => guard(async () => {
+      const f = E("#reffile").files[0]; if (!f) return;
+      await save();
+      const fd = new FormData(); fd.append("file", f); fd.append("view", E("#newview").value);
+      ch = await api(`/api/characters/${encodeURIComponent(cid)}/refs`, { method: "POST", form: fd }); await charsData(true); redraw(); drawCast(ss);
+    }));
+    $$("[data-rview]", d).forEach((x) => (x.onchange = () => guard(async () => { ch = await api(`/api/characters/${encodeURIComponent(cid)}/refs/${encodeURIComponent(x.dataset.rview)}`, { method: "POST", json: { view: x.value } }); redraw(); })));
+    $$("[data-rdel]", d).forEach((x) => (x.onclick = () => guard(async () => { ch = await api(`/api/characters/${encodeURIComponent(cid)}/refs/${encodeURIComponent(x.dataset.rdel)}`, { method: "DELETE" }); await charsData(true); redraw(); drawCast(ss); })));
+    const gen = (kind) => (ev) => guard(async () => {
+      await save();
+      const t = await api(`/api/characters/${encodeURIComponent(cid)}/generate`, { method: "POST", json: { kind } });
+      pollTask(t.id, async (tk) => {
+        const el = E("#chtask"); if (!el) return;
+        if (tk.state === "done") { ch = await api(`/api/characters/${encodeURIComponent(cid)}`); await charsData(true); redraw(); drawCast(ss); toast("Imágenes creadas", "ok"); return; }
+        el.innerHTML = tk.state === "error" ? `<div class="note err small">${esc(tk.error)}</div>` : tk.state === "cancelled" ? "" :
+          `<div class="note small">${tk.state === "queued" ? "En cola (espera a que termine la tarea de la GPU en curso)…" : esc(tk.message || "Creando…")}</div>${barHtml(0, true)}`;
+      });
+    }, ev.target);
+    E("#genport").onclick = gen("retrato");
+    E("#genviews").onclick = gen("vistas");
+  };
+  redraw();
 }
 
 // =====================================================================
@@ -1106,7 +1319,7 @@ async function renderQueue() {
     <p class="muted">Los vídeos, voces y pruebas se hacen <b>de uno en uno</b>, porque comparten la memoria del Mac. Entre un trabajo y el siguiente ASCV2 comprueba que el anterior ha terminado y <b>espera a que la memoria se libere</b> (presión verde). Puedes reordenar los que esperan o cancelarlos.</p>
     <div class="grid two"><section class="card stack"><h2>En marcha</h2><div id="qrun"></div><h2 style="margin-top:14px">En espera</h2><div id="qwait"></div></section>
     <section class="card stack"><h2>Terminados hace poco</h2><div id="qdone"></div></section></div>`;
-  const kindTxt = (t) => t.kind === "voice" ? "🗣 voz" : t.kind === "generate" ? ((t.meta || {}).workflow === "flf" ? "🎞 fotograma a fotograma" : "🎬 vídeo") : t.kind;
+  const kindTxt = (t) => t.kind === "voice" ? "🗣 voz" : t.kind === "character" ? "🎭 personaje" : t.kind === "generate" ? ((t.meta || {}).workflow === "flf" ? "🎞 fotograma a fotograma" : "🎬 vídeo") : t.kind;
   const item = (t, i, n) => `<div class="qitem">${i != null ? `<span class="num">${i + 1}</span>` : '<span class="num">▶</span>'}
       ${(t.meta || {}).image_url ? `<img src="${esc(t.meta.image_url)}" alt="">` : '<span></span>'}
       <div><b class="small">${esc(kindTxt(t))}</b> · <span class="small">${esc((t.meta || {}).prompt || t.title)}</span>
@@ -1248,6 +1461,7 @@ async function renderSettings() {
       <div><label>Semilla</label><select id="seedpol"><option value="random" ${st.config.seed_policy === "random" ? "selected" : ""}>Aleatoria en cada vídeo</option><option value="fixed" ${st.config.seed_policy === "fixed" ? "selected" : ""}>Fija</option></select></div>
       <div><label>Semilla fija</label><input type="number" id="fixedseed" value="${esc(st.config.fixed_seed)}"></div>
       <label class="check"><input type="checkbox" id="enhdef" ${st.config.prompt_enhance ? "checked" : ""}> <span>Mejorar el texto al generar (por defecto)</span></label>
+      <div><label>Idioma del texto mejorado (por defecto)</label><select id="enhlang"><option value="en" ${st.config.enhance_lang !== "es" ? "selected" : ""}>Inglés (recomendado)</option><option value="es" ${st.config.enhance_lang === "es" ? "selected" : ""}>Español</option></select></div>
       <button id="savecfg">Guardar preferencias</button></section>
     <section class="card stack"><h2>Cerrar</h2>
       <div class="note warn">Antes de desconectar el disco, cierra ASCV2 y expúlsalo desde el Finder.</div>
@@ -1258,7 +1472,7 @@ async function renderSettings() {
   $("#savedir").onclick = () => setDir({ custom: $("#dirpath").value.trim(), location: "propia" });
   $("#cleardir")?.addEventListener("click", () => setDir({ custom: "" }));
   $("#pickdir")?.addEventListener("click", (ev) => guard(async () => { const r = await api("/api/settings/choose-folder", { method: "POST" }); if (r.path) { $("#dirpath").value = r.path; setDir({ custom: r.path, location: "propia" }); } }, ev.target));
-  $("#savecfg").onclick = (ev) => guard(async () => { await api("/api/config", { method: "POST", json: { seed_policy: $("#seedpol").value, fixed_seed: +$("#fixedseed").value, prompt_enhance: $("#enhdef").checked } }); toast("Guardado", "ok"); }, ev.target);
+  $("#savecfg").onclick = (ev) => guard(async () => { await api("/api/config", { method: "POST", json: { seed_policy: $("#seedpol").value, fixed_seed: +$("#fixedseed").value, prompt_enhance: $("#enhdef").checked, enhance_lang: $("#enhlang").value } }); await refreshStatus(); toast("Guardado", "ok"); }, ev.target);
   $("#updpick").onclick = () => $("#updfile").click();
   $("#updfile").onchange = () => guard(async () => {
     const f = $("#updfile").files[0]; if (!f) return;

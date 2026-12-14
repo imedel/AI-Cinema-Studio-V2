@@ -52,6 +52,10 @@ class Engine:
     def effective_steps(self, req: GenRequest) -> str | int | None:
         return req.steps
 
+    def env_overrides(self, req: GenRequest) -> dict[str, str]:
+        """Variables de entorno extra para el proceso del motor (p. ej. modo de LoRA de LTX)."""
+        return {}
+
     def parse_progress(self, line: str) -> tuple[int, int] | None:
         m = _PROGRESS_RE.search(line) or _PROGRESS_RE2.search(line)
         if m:

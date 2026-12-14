@@ -36,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--output", required=True)
     ap.add_argument("--step-delay", type=float, default=0.15)
     ap.add_argument("--end-image", help="fundido hacia este fotograma (prueba de «Fotograma a fotograma»)")
+    ap.add_argument("--audio", help="pista de audio a incrustar (prueba de personajes con voz)")
     a = ap.parse_args(argv)
 
     rng = random.Random(a.seed)
@@ -62,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
                          dtype=np.float32)
     cmd = [ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{a.width}x{a.height}", "-r", str(a.fps), "-i", "-",
+           *(["-i", a.audio, "-map", "0:v", "-map", "1:a", "-af", "apad", "-c:a", "aac", "-shortest"] if a.audio else []),
            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
            "-threads", "1", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-map_metadata", "-1",
            "-movflags", "+faststart", a.output]

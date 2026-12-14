@@ -102,6 +102,15 @@ Usa el motor **LTX** (es el que admite fotograma final). Si no lo tienes, la pes
 descargarlo: **LTX-2.3 int4** (≈29 GB, sin cuenta) o **LTX-2.5 q8** (≈75 GB, requiere aceptar la
 licencia en Hugging Face y guardar el token).
 
+### Personajes (2.2)
+
+Activa **Personajes** en la pestaña para añadir hasta 4 personajes con nombre guardados en tu
+biblioteca. Cada uno tiene aspecto, papel, voz, relaciones con otros por nombre y unas fotos de
+referencia; el **asesor** dice cuántas hacen falta (3–6 según lo que vaya a hacer) y revisa su calidad.
+En la escena eliges cuándo aparece cada uno, qué hace y el diálogo por turnos; **Ver el plan de la
+escena** muestra los tramos y el texto que recibe el modelo. Para la boca sincronizada con una voz
+propia usa *Voces guardadas*. Detalle completo en la ayuda de la app (*Personajes*).
+
 ### Consejos (24 GB)
 
 - Cierra apps pesadas (navegadores con muchas pestañas, Photoshop) durante el render final.
@@ -154,7 +163,15 @@ Con el instalador (método clásico):
    instalador, en `logs/instalacion.log` (o en `$TMPDIR/ascv2-instalacion.log` si falló antes de
    encontrar la carpeta).
 
-## 8. Novedades de la 2.1
+## 8. Novedades de la 2.2
+
+- **Personajes** en *Fotograma a fotograma* (ver la sección 3 bis y la ayuda *Personajes* de la app).
+- **Idioma del texto mejorado**: inglés (recomendado) o español, en el Estudio y en Fotograma a
+  fotograma; el valor por defecto se cambia en *Ajustes*.
+- Modelos opcionales nuevos en el Gestor: **FLUX.2 [klein] 4B** (16 GB, crear imágenes de personajes) y
+  **LTX-2.5 IC-LoRA Ingredients** (1,3 GB, identidad con hoja de referencia; requiere aceptar la licencia).
+
+## 9. Novedades de la 2.1
 
 La ayuda completa, por herramientas y con capturas, está dentro de la app (pestaña **Ayuda**) y en
 `app/help/`. Resumen:

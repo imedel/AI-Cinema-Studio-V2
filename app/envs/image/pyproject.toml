@@ -1,0 +1,16 @@
+# Entorno de imagen (ASCV2 2.2): FLUX.2 [klein] 4B con mflux (MLX nativo, Apple Silicon).
+# Crea retratos de personajes a partir de una descripción, genera las vistas de referencia que
+# faltan (tres cuartos, perfil, cuerpo entero) y coloca personajes en los fotogramas de
+# «Fotograma a fotograma» (edición con varias imágenes de referencia).
+# mflux: https://github.com/mflux-community/mflux (MIT) · FLUX.2-klein-4B: Apache-2.0.
+[project]
+name = "ascv2-env-image"
+version = "1.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "mflux==0.24.0",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]

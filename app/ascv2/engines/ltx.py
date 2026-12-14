@@ -6,6 +6,19 @@ Mac de 24 GB (por eso importa que el disco sea Thunderbolt). Fotogramas 8k+1.
 
 Admite fotograma final (``end_image``): se añade como guía en el último fotograma.
 Es la base de «Fotograma a fotograma» (Fase 2): vídeo del fotograma 1 al 2.
+
+2.2 · Personajes (``req.extra["pipeline"]``, ver ``ascv2/cast_pipeline.py``):
+
+* ``generate`` + ``segments``: Prompt Relay, un ``--segment TEXTO LATENTES`` por tramo de la escena.
+* ``ic-lora``: IC-LoRA «Ingredients» de LTX-2.5 con la hoja de referencia de los personajes como
+  ``--video-conditioning`` (``--loop-still-references``, como el flujo de ComfyUI de Lightricks)
+  y los dos fotogramas como anclas ``--image``. Con ``LTX2_LORA_MODE=unfused``: en paquetes
+  cuantizados, fusionar la LoRA en los pesos int8 pierde casi toda su actualización (docs de
+  ltx-2-mlx, «LoRA mode»).
+* ``a2v``: ``a2v --distilled`` guiado por la pista de diálogo (sincronía labial) con los dos
+  fotogramas como anclas; el vídeo final lleva esa misma pista.
+
+En ``ic-lora`` y ``a2v`` el ancla final va con índice numérico (N − 1) en lugar de ``last``.
 """
 
 from __future__ import annotations
@@ -27,9 +40,44 @@ class LTXEngine(Engine):
         mode = req.extra.get("mode", "distilled")
         return "8+3 (destilado)" if mode == "distilled" else req.steps
 
+    def env_overrides(self, req: GenRequest) -> dict[str, str]:
+        return {"LTX2_LORA_MODE": "unfused"} if req.extra.get("pipeline") == "ic-lora" else {}
+
+    def _end_strength(self, req: GenRequest) -> float:
+        s = req.extra.get("end_strength")
+        return 1.0 if s is None else max(0.1, min(float(s), 1.0))
+
+    def _common_tail(self, req: GenRequest) -> list[str]:
+        cmd = ["-H", str(req.height), "-W", str(req.width), "-f", str(req.frames), "--frame-rate", str(req.fps),
+               "--seed", str(req.seed), "-o", str(req.output)]
+        if req.extra.get("low_ram", True):
+            cmd.append("--low-ram")
+        if req.model_id == "ltx23-q4" and manifest.is_installed("gemma3-12b-4bit"):
+            cmd += ["--gemma", str(manifest.model_path("gemma3-12b-4bit"))]
+        return cmd
+
+    def _anchors(self, req: GenRequest) -> list[str]:
+        cmd = ["--image", str(req.image), "0", "1.0"]
+        if req.end_image:
+            cmd += ["--image", str(req.end_image), str(req.frames - 1), f"{self._end_strength(req):g}", "guide"]
+        return cmd
+
     def command(self, req: GenRequest) -> list[str]:
         if req.model_dir is None:
             raise ValueError("Falta la carpeta del modelo")
+        pipeline = req.extra.get("pipeline") or "generate"
+        if pipeline == "a2v":
+            if not req.extra.get("audio"):
+                raise ValueError("Falta la pista de diálogo")
+            return [self.cli(), "a2v", "--distilled", "--prompt", req.prompt, "--model", str(req.model_dir),
+                    "--audio", str(req.extra["audio"]), *self._anchors(req), *self._common_tail(req)]
+        if pipeline == "ic-lora":
+            if not (req.extra.get("ic_lora") and req.extra.get("sheet")):
+                raise ValueError("Faltan la IC-LoRA o la hoja de referencia")
+            return [self.cli(), "ic-lora", "--prompt", req.prompt, "--model", str(req.model_dir),
+                    "--lora", str(req.extra["ic_lora"]), "1.0",
+                    "--video-conditioning", str(req.extra["sheet"]), "1.0", "--loop-still-references",
+                    *self._anchors(req), *self._common_tail(req)]
         mode = req.extra.get("mode", "distilled")
         cmd = [
             self.cli(), "generate",
@@ -47,9 +95,9 @@ class LTXEngine(Engine):
             # Fotograma final como guía en el último fotograma (docs/PIPELINES.md de ltx-2-mlx:
             # «--image start.png 0 1.0 --image end.png last 1.0»). La vinculación «guide» es la
             # válida para «last»; 0.7 es el valor de Lightricks para inicio/final más libre.
-            s = req.extra.get("end_strength")
-            s = 1.0 if s is None else max(0.1, min(float(s), 1.0))
-            cmd += ["--image", str(req.end_image), "last", f"{s:g}", "guide"]
+            cmd += ["--image", str(req.end_image), "last", f"{self._end_strength(req):g}", "guide"]
+        for text, n in req.extra.get("segments") or []:  # 2.2: Prompt Relay (un tramo por momento)
+            cmd += ["--segment", str(text), str(int(n))]
         flag = {"distilled": "--distilled", "two-stage": "--two-stage", "one-stage": "--one-stage",
                 "two-stages-hq": "--two-stages-hq"}.get(mode, "--distilled")
         cmd.append(flag)

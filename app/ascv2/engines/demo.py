@@ -33,5 +33,7 @@ class DemoEngine(Engine):
             "--steps", str(req.steps or 4),
             "--output", str(req.output),
         ] + (["--end-image", str(req.end_image)] if req.end_image else []) + (
+            # 2.2: la pista de diálogo (vía a2v) se incrusta tal cual, para probar el flujo de personajes
+            ["--audio", str(req.extra["audio"])] if req.extra.get("audio") else []) + (
             # Solo desarrollo: ralentiza los pasos para ver la cola en marcha (capturas de la ayuda).
             ["--step-delay", os.environ["ASCV2_DEMO_STEP_DELAY"]] if os.environ.get("ASCV2_DEMO_STEP_DELAY") else [])

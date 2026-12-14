@@ -1,0 +1,201 @@
+"""Imágenes de personajes con FLUX.2 [klein] 4B en MLX (mflux), ASCV2 2.2.
+
+Tres usos, todos opcionales y en un proceso aparte (entorno ``envs/image``), que al terminar
+devuelve toda la memoria al sistema, igual que los motores de vídeo:
+
+1. **Crear un personaje desde una descripción** (texto → retrato frontal): ``mflux-generate-flux2``.
+2. **Completar vistas de referencia** que faltan (tres cuartos, perfil, cuerpo entero…) a partir
+   de las que ya hay: edición con varias imágenes, ``mflux-generate-flux2-edit --image-paths``.
+3. **Colocar personajes en los fotogramas** inicial o final de «Fotograma a fotograma» cuando las
+   fotos no los contienen, para que el vídeo empiece o termine con ellos (mismo comando de edición).
+
+Modelo: ``black-forest-labs/FLUX.2-klein-4B`` (Apache-2.0, uso comercial permitido), 4 pasos
+destilados. Se cuantiza a 8 bits al cargar (``-q 8``): según el README de mflux, en un M4 Pro los
+pesos pasan de 16,0 GB (bf16) a 8,6 GB, cabe con holgura en 24 GB.
+Fuentes: https://github.com/mflux-community/mflux (src/mflux/models/flux2/README.md, MIT) ·
+https://huggingface.co/black-forest-labs/FLUX.2-klein-4B · https://docs.bfl.ai/flux_2
+"""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+import threading
+from pathlib import Path
+from typing import Callable
+
+from ascv2 import manifest
+from ascv2.paths import get_paths
+
+MODEL_ID = "flux2-klein-4b"
+BASE_MODEL = "flux2-klein-4b"  # nombre interno de mflux para una carpeta local
+STEPS = 4
+QUANT = 8
+MAX_REFS_EDIT = 4  # BFL documenta hasta 4 imágenes de entrada por edición en la API; local cabe alguna más
+
+Log = Callable[[str], None]
+
+VIEW_PROMPTS = {
+    "frontal": "a clean front-facing head-and-shoulders close-up portrait, looking straight at the camera, "
+               "neutral expression",
+    "tres_cuartos": "a three-quarter view portrait, head and shoulders turned about 45 degrees to the side",
+    "perfil": "a side profile view, head and shoulders, facing exactly to the side",
+    "cuerpo": "a full-body shot from head to toe, standing naturally, facing the camera",
+    "espalda": "a full-body view from behind, standing, seen from the back",
+    "expresion": "a front-facing close-up portrait with a natural, warm smile",
+}
+SHEET_STYLE = ("Plain uncluttered light grey studio background, soft even lighting, sharp focus, photorealistic, "
+               "no text, no watermark, only one person in the image.")
+
+
+class ImageGenError(RuntimeError):
+    pass
+
+
+def available() -> bool:
+    return manifest.is_installed(MODEL_ID)
+
+
+def model_dir() -> Path:
+    if not available():
+        raise ImageGenError("Falta el modelo FLUX.2 [klein] 4B (Gestor de modelos, ≈16 GB, sin cuenta).")
+    return manifest.model_path(MODEL_ID)
+
+
+_ENV_LOCK = threading.Lock()
+
+
+def _ensure_env(log: Log) -> None:
+    from ascv2 import envs
+
+    with _ENV_LOCK:
+        if not envs.is_ready("image"):
+            log("Preparando el entorno de imagen (solo la primera vez, unos minutos)…")
+            envs.sync("image", log=log)
+
+
+def _bin(name: str) -> str:
+    return str(get_paths().env_dir("image") / "bin" / name)
+
+
+def _run(cmd: list[str], log: Log, cancel: threading.Event | None, timeout: int = 1800) -> None:
+    from ascv2 import runner
+
+    paths = get_paths()
+    log("$ " + " ".join(cmd[:3]) + " …")
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=paths.environ(),
+                            start_new_session=True, encoding="utf-8", errors="replace")
+    with runner._LIVE_LOCK:
+        runner._LIVE.add(proc)
+    tail: list[str] = []
+    killer = threading.Thread(target=runner._watch_cancel, args=(proc, cancel or threading.Event()), daemon=True)
+    killer.start()
+    try:
+        assert proc.stdout is not None
+        for raw in runner._iter_output(proc.stdout):
+            line = runner._ANSI.sub("", raw).strip()
+            if line:
+                tail.append(line)
+                del tail[:-40]
+                log(line[-200:])
+        rc = proc.wait(timeout=timeout)
+    finally:
+        if proc.poll() is None:
+            runner._kill(proc)
+        with runner._LIVE_LOCK:
+            runner._LIVE.discard(proc)
+    if cancel is not None and cancel.is_set():
+        raise ImageGenError("Cancelado")
+    if rc != 0:
+        raise ImageGenError("FLUX.2 terminó con error: " + " | ".join(tail[-4:])[-400:])
+
+
+def _common(out: Path, seed: int, width: int, height: int, prompt: str) -> list[str]:
+    return ["--model", str(model_dir()), "--base-model", BASE_MODEL, "-q", str(QUANT), "--steps", str(STEPS),
+            "--seed", str(int(seed)), "--width", str(int(width)), "--height", str(int(height)),
+            "--prompt", prompt, "--output", str(out), "--low-ram"]
+
+
+def text_to_image(prompt: str, out: Path, *, seed: int = 42, width: int = 1024, height: int = 1024,
+                  log: Log = lambda _m: None, cancel: threading.Event | None = None) -> Path:
+    _ensure_env(log)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _run([_bin("mflux-generate-flux2"), *_common(out, seed, width, height, prompt)], log, cancel)
+    if not out.exists():
+        raise ImageGenError("FLUX.2 no generó la imagen")
+    return out
+
+
+def edit(images: list[Path], prompt: str, out: Path, *, seed: int = 42, width: int = 1024, height: int = 1024,
+         log: Log = lambda _m: None, cancel: threading.Event | None = None) -> Path:
+    if not images:
+        raise ImageGenError("Faltan imágenes de entrada")
+    if len(images) > MAX_REFS_EDIT:
+        raise ImageGenError(f"Como máximo {MAX_REFS_EDIT} imágenes por edición")
+    _ensure_env(log)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    _run([_bin("mflux-generate-flux2-edit"), *_common(out, seed, width, height, prompt),
+          "--image-paths", *[str(p) for p in images]], log, cancel)
+    if not out.exists():
+        raise ImageGenError("FLUX.2 no generó la imagen")
+    return out
+
+
+# --- usos de alto nivel ----------------------------------------------------------------------------
+
+def portrait_prompt(meta: dict) -> str:
+    look = meta.get("aspecto_en") or meta.get("aspecto") or "a person"
+    return f"Photorealistic portrait of {look.rstrip('.')}. {VIEW_PROMPTS['frontal']}. {SHEET_STYLE}"
+
+
+def view_prompt(meta: dict, view: str) -> str:
+    look = meta.get("aspecto_en") or meta.get("aspecto") or ""
+    return (f"The exact same person as in the reference image(s), same face, same hairstyle, same clothing"
+            f"{' (' + look.rstrip('.') + ')' if look else ''}: {VIEW_PROMPTS[view]}. {SHEET_STYLE}")
+
+
+def compose_prompt(descs: list[str], where: str) -> str:
+    who = "; ".join(f"the person from image {i + 2} ({d})" for i, d in enumerate(descs))
+    return (f"Place {who} naturally into the scene of image 1, {where}. Keep the scene of image 1 exactly as it is: "
+            "same background, lighting, camera angle, framing and colours. Realistic scale, perspective, contact "
+            "shadows and lighting on the added people; keep each person's face, hair and clothing identical to "
+            "their reference image. No text.")
+
+
+def create_portrait(cid: str, seed: int = 42, log: Log = lambda _m: None,
+                    cancel: threading.Event | None = None) -> dict:
+    from ascv2 import characters as chars
+
+    meta = chars.get(cid)
+    if not (meta.get("aspecto") or meta.get("aspecto_en")):
+        raise ImageGenError("Escribe primero el aspecto del personaje (cómo es, qué ropa lleva)")
+    with tempfile.TemporaryDirectory() as td:
+        out = text_to_image(portrait_prompt(meta), Path(td) / "frontal.png", seed=seed, log=log, cancel=cancel)
+        return chars.add_reference(cid, out, "frontal", generated=True)
+
+
+def complete_views(cid: str, views: list[str], seed: int = 42, log: Log = lambda _m: None,
+                   cancel: threading.Event | None = None) -> dict:
+    from ascv2 import characters as chars
+
+    meta = chars.get(cid)
+    if not meta.get("refs"):
+        raise ImageGenError("Sube o crea primero una imagen del personaje (primer plano frontal)")
+    bad = [v for v in views if v not in VIEW_PROMPTS]
+    if bad or not views:
+        raise ImageGenError("Vistas no válidas")
+    res = chars.public(meta)
+    for i, v in enumerate(views):
+        meta = chars.get(cid)
+        if len(meta["refs"]) >= chars.MAX_REFS:
+            log("Se alcanzó el máximo de imágenes de referencia.")
+            break
+        refs = sorted(meta["refs"], key=lambda r: (r.get("generated", False), r["view"] != "frontal"))
+        srcs = [chars.char_dir(cid) / r["file"] for r in refs[:2]]
+        w, h = (768, 1344) if v in ("cuerpo", "espalda") else (1024, 1024)
+        log(f"Creando la vista «{chars.VIEWS[v]}» ({i + 1}/{len(views)})…")
+        with tempfile.TemporaryDirectory() as td:
+            out = edit(srcs, view_prompt(meta, v), Path(td) / f"{v}.png", seed=seed + i, width=w, height=h,
+                       log=log, cancel=cancel)
+            res = chars.add_reference(cid, out, v, generated=True)
+    return res

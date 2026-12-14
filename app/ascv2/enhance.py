@@ -23,6 +23,12 @@ Tres vías, de mejor a peor (``auto`` elige la mejor instalada; nunca bloquea la
 3. ``plantilla``: reglas sin modelo, con la longitud y la política de cámara de la skill.
 
 Decodificación voraz (temperatura 0): mismo texto + misma foto → mismo resultado.
+
+2.2 · **Idioma del texto mejorado** (``lang``): inglés (por defecto y recomendado: las guías oficiales
+de prompts de Wan2.2 y LTX y las descripciones con que se entrenaron están en inglés) o español
+(para leerlo y retocarlo con comodidad; los codificadores de texto de Wan —umT5— y de LTX —Gemma—
+son multilingües, así que el modelo lo entiende, aunque puede seguirlo algo peor). Los diálogos
+entre comillas se mantienen siempre en el idioma en que se escribieron.
 """
 
 from __future__ import annotations
@@ -36,30 +42,63 @@ from pathlib import Path
 from ascv2 import manifest
 from ascv2.paths import get_paths
 
-CAMERA_TERMS = [
-    (r"\b(se )?acerca\w*|\bzoom in\b|acercamiento|travelling (hacia )?adelante", "the camera slowly dollies in towards the subject"),
-    (r"\b(se )?alej\w*|\bzoom out\b|alejamiento", "the camera slowly pulls back, revealing the surroundings"),
-    (r"paneo a la izquierda|gira a la izquierda|panorámica a la izquierda", "the camera pans smoothly to the left"),
-    (r"paneo a la derecha|gira a la derecha|panorámica a la derecha", "the camera pans smoothly to the right"),
-    (r"(la cámara|cámara) sube|grúa arriba|hacia arriba", "the camera cranes up gently"),
-    (r"(la cámara|cámara) baja|grúa abajo|hacia abajo", "the camera cranes down gently"),
-    (r"órbita|orbita|gira alrededor|rodea", "the camera slowly orbits around the subject"),
-    (r"cámara fija|plano fijo|estática", "the camera remains static"),
-    (r"cámara en mano|handheld", "subtle handheld camera movement"),
+CAMERA_TERMS = [  # (patrón en español, inglés, español)
+    (r"\b(se )?acerca\w*|\bzoom in\b|acercamiento|travelling (hacia )?adelante", "the camera slowly dollies in towards the subject",
+     "la cámara se acerca lentamente al sujeto"),
+    (r"\b(se )?alej\w*|\bzoom out\b|alejamiento", "the camera slowly pulls back, revealing the surroundings",
+     "la cámara se aleja despacio y descubre el entorno"),
+    (r"paneo a la izquierda|gira a la izquierda|panorámica a la izquierda", "the camera pans smoothly to the left",
+     "la cámara hace una panorámica suave hacia la izquierda"),
+    (r"paneo a la derecha|gira a la derecha|panorámica a la derecha", "the camera pans smoothly to the right",
+     "la cámara hace una panorámica suave hacia la derecha"),
+    (r"(la cámara|cámara) sube|grúa arriba|hacia arriba", "the camera cranes up gently", "la cámara sube suavemente"),
+    (r"(la cámara|cámara) baja|grúa abajo|hacia abajo", "the camera cranes down gently", "la cámara baja suavemente"),
+    (r"órbita|orbita|gira alrededor|rodea", "the camera slowly orbits around the subject",
+     "la cámara gira despacio alrededor del sujeto"),
+    (r"cámara fija|plano fijo|estática", "the camera remains static", "la cámara permanece fija"),
+    (r"cámara en mano|handheld", "subtle handheld camera movement", "ligero movimiento de cámara en mano"),
 ]
 
 ACTION_TERMS = [
-    (r"sonr[ií]\w*", "is smiling naturally"),
-    (r"parpade\w*", "is blinking softly"),
-    (r"camina\w*|anda\w*", "is walking forward"),
-    (r"gira la cabeza|mira hacia", "is turning the head"),
-    (r"saluda\w*", "is waving hello"),
-    (r"r[ií]e|r[ií]en|riendo|carcajada\w*", "is laughing"),
-    (r"habla\w*", "is talking"),
-    (r"viento|brisa", "hair and clothes are moving in the wind"),
-    (r"agua|olas", "water is rippling with natural motion"),
-    (r"humo|niebla", "smoke is drifting slowly"),
+    (r"sonr[ií]\w*", "is smiling naturally", "sonríe con naturalidad"),
+    (r"parpade\w*", "is blinking softly", "parpadea suavemente"),
+    (r"camina\w*|anda\w*", "is walking forward", "camina hacia delante"),
+    (r"gira la cabeza|mira hacia", "is turning the head", "gira la cabeza"),
+    (r"saluda\w*", "is waving hello", "saluda con la mano"),
+    (r"r[ií]e|r[ií]en|riendo|carcajada\w*", "is laughing", "se ríe"),
+    (r"habla\w*", "is talking", "habla"),
+    (r"viento|brisa", "hair and clothes are moving in the wind", "el pelo y la ropa se mueven con el viento"),
+    (r"agua|olas", "water is rippling with natural motion", "el agua ondula con un movimiento natural"),
+    (r"humo|niebla", "smoke is drifting slowly", "el humo se desplaza lentamente"),
 ]
+LANGS = ("en", "es")
+# Frases de la plantilla sin modelo: (inglés, español)
+TPL = {
+    "flf_open": ("A smooth, continuous transition from the first frame to the last frame",
+                 "Una transición suave y continua del primer fotograma al último"),
+    "subject": ("The subject ", "El sujeto "),
+    "then": (", then ", ", después "),
+    "while": (", while ", ", mientras "),
+    "flf_cam": ("The camera moves only as needed to match the final framing",
+                "La cámara se mueve solo lo necesario para llegar al encuadre final"),
+    "flf_end": ("No cuts, no morphing; the shot ends exactly on the last frame",
+                "Sin cortes ni deformaciones; el plano termina exactamente en el último fotograma"),
+    "ltx_open": ("The scene comes to life with subtle natural movement",
+                 "La escena cobra vida con un movimiento sutil y natural"),
+    "ltx_static": ("the camera remains static, holding the framing of the first frame",
+                   "la cámara permanece fija y mantiene el encuadre del primer fotograma"),
+    "sound_quiet": ("only quiet ambient sound in the background", "solo un leve sonido ambiente de fondo"),
+    "sound_soft": ("a soft ambient soundscape that matches the scene", "un sonido ambiente suave acorde con la escena"),
+    "ltx_close": ("Natural, understated motion with consistent lighting and {sound}",
+                  "Movimiento natural y contenido, con iluminación coherente y {sound}"),
+    "wan_open": ("The subject moves naturally and subtly", "El sujeto se mueve de forma natural y sutil"),
+    "wan_steady": ("the camera remains steady", "la cámara se mantiene estable"),
+    "wan_close": ("smooth, natural, temporally consistent motion", "movimiento suave, natural y coherente en el tiempo"),
+}
+
+
+def _tpl(key: str, lang: str) -> str:
+    return TPL[key][1 if lang == "es" else 0]
 
 # Vías y skills
 BACKENDS = ("auto", "vlm", "llm", "plantilla")
@@ -165,7 +204,7 @@ def base_file(skill: dict, has_text: bool) -> str:
 
 
 def system_prompt(skill_id: str, has_text: bool = True, duration_s: float | None = None,
-                  external_audio: bool = False) -> str:
+                  external_audio: bool = False, lang: str = "en") -> str:
     """Instrucciones oficiales del motor + skill de ASCV2 + datos de esta generación."""
     sk = load_skill(skill_id)
     base = (prompts_dir() / base_file(sk, has_text)).read_text(encoding="utf-8").strip()
@@ -180,11 +219,22 @@ def system_prompt(skill_id: str, has_text: bool = True, duration_s: float | None
                      "do not pack in more events than can physically happen in that time.")
         if sk["audio"] and not external_audio:
             extra.append(f"- Dialogue budget: at most {max(3, int(d * WORDS_PER_SECOND_SPEECH))} spoken words in total.")
-    if sk["audio"] and external_audio:
+    if sk["audio"] and external_audio == "dialogue":
+        extra.append("- The characters' dialogue and actions are added separately, each in its own moment of the clip: "
+                     "do NOT write any dialogue or character actions; describe the setting, light, camera and a "
+                     "natural ambient sound that leaves room for the voices.")
+    elif sk["audio"] and external_audio:
         extra.append("- The final video will carry its own voice-over or music track: do NOT write any dialogue, "
                      "singing or music; keep only quiet ambient sounds and soft effects.")
     if not sk["audio"]:
         extra.append("- The model is silent: never mention sounds, music or speech.")
+    if lang == "es":
+        extra.append("- Output language: write the final prompt entirely in Spanish (Spain), with the same structure, "
+                     "level of detail and camera terminology you would use in English. Keep any quoted dialogue in "
+                     "the language it was written in.")
+    else:
+        extra.append("- Output language: write the final prompt in English, even if the user wrote in another "
+                     "language. Keep any quoted dialogue in the language it was written in.")
     parts.append("\n".join(extra))
     if sec.get("ejemplos"):
         parts.append("#### Style examples (match the form, never copy the content)\n" + sec["ejemplos"])
@@ -210,7 +260,7 @@ def _limits(skill_id: str) -> tuple[int, str, int]:
 LEGACY_STYLES = {"wan": "wan5b", "wan_vacio": "wan5b"}  # ids de 2.0
 
 
-def template_enhance(text: str, style: str = "wan5b", external_audio: bool = False) -> str:
+def template_enhance(text: str, style: str = "wan5b", external_audio: bool = False, lang: str = "en") -> str:
     """Sin modelo: reorganiza la idea con la estructura de la skill del motor.
 
     Conserva el texto del usuario (los codificadores de texto de Wan —umT5— y de LTX
@@ -221,36 +271,36 @@ def template_enhance(text: str, style: str = "wan5b", external_audio: bool = Fal
     max_words, camera, _ = _limits(style)
     t = text.strip().rstrip(".")
     low = t.lower()
-    cams = list(dict.fromkeys(en for pat, en in CAMERA_TERMS if _has(pat, low)))
-    acts = list(dict.fromkeys(en for pat, en in ACTION_TERMS if _has(pat, low)))
+    li = 2 if lang == "es" else 1
+    cams = list(dict.fromkeys(row[li] for row in CAMERA_TERMS if _has(row[0], low)))
+    acts = list(dict.fromkeys(row[li] for row in ACTION_TERMS if _has(row[0], low)))
     if style == "flf":
-        parts = ["A smooth, continuous transition from the first frame to the last frame" + (f": {t}" if t else "")]
+        parts = [_tpl("flf_open", lang) + (f": {t}" if t else "")]
         if acts:
-            parts.append("The subject " + ", ".join(acts))
-        parts.append(", ".join(cams) if cams else "The camera moves only as needed to match the final framing")
-        parts.append("No cuts, no morphing; the shot ends exactly on the last frame")
+            parts.append(_tpl("subject", lang) + ", ".join(acts))
+        parts.append(", ".join(cams) if cams else _tpl("flf_cam", lang))
+        parts.append(_tpl("flf_end", lang))
         return ". ".join(p[0].upper() + p[1:] for p in parts) + "."
     if style.startswith("ltx"):
         # LTX: un párrafo cronológico en presente continuo; 2.3 no inventa cámara, 2.5 la dice siempre
-        parts = [t] if t else ["The scene comes to life with subtle natural movement"]
+        parts = [t] if t else [_tpl("ltx_open", lang)]
         if acts:
-            parts.append("The subject " + ", then ".join(acts))
+            parts.append(_tpl("subject", lang) + _tpl("then", lang).join(acts))
         if cams:
-            parts.append(", while ".join(cams))
+            parts.append(_tpl("while", lang).join(cams))
         elif camera == "siempre":
-            parts.append("the camera remains static, holding the framing of the first frame")
-        sound = ("only quiet ambient sound in the background" if external_audio
-                 else "a soft ambient soundscape that matches the scene")
-        parts.append(f"Natural, understated motion with consistent lighting and {sound}")
+            parts.append(_tpl("ltx_static", lang))
+        sound = _tpl("sound_quiet" if external_audio is True else "sound_soft", lang)
+        parts.append(_tpl("ltx_close", lang).format(sound=sound))
         return " ".join((". ".join(p[0].upper() + p[1:] for p in parts) + ".").split()[:max_words])
     # Wan (5B, A14B) y FastWan: solo lo dinámico (acción + cámara)
     if camera == "una":  # FastWan: una sola acción y un solo movimiento de cámara
         acts, cams = acts[:1], cams[:1]
-    parts = [t] if t else ["The subject moves naturally and subtly"]
+    parts = [t] if t else [_tpl("wan_open", lang)]
     if acts:
-        parts.append("The subject " + ", ".join(acts))
-    parts.append(", ".join(cams) if cams else "the camera remains steady")
-    parts.append("smooth, natural, temporally consistent motion")
+        parts.append(_tpl("subject", lang) + ", ".join(acts))
+    parts.append(", ".join(cams) if cams else _tpl("wan_steady", lang))
+    parts.append(_tpl("wan_close", lang))
     out = ". ".join(p[0].upper() + p[1:] for p in parts) + "."
     return " ".join(out.split()[:max_words])
 
@@ -313,9 +363,9 @@ def _run(cmd: list[str], text: str, timeout: int) -> str:
 
 
 def vlm_enhance(text: str, style: str, images: list[str], timeout: int = 600, *, duration_s: float | None = None,
-                external_audio: bool = False) -> str:
+                external_audio: bool = False, lang: str = "en") -> str:
     paths = get_paths()
-    system = system_prompt(style, bool(text.strip()), duration_s, external_audio)
+    system = system_prompt(style, bool(text.strip()), duration_s, external_audio, lang)
     cmd = [str(paths.env_python("enhance")), str(paths.engine_scripts / "enhance_vlm.py"),
            "--model", str(manifest.model_path("prompt-vlm")), "--system", system,
            "--max-tokens", str(_limits(style)[2])]
@@ -325,9 +375,9 @@ def vlm_enhance(text: str, style: str, images: list[str], timeout: int = 600, *,
 
 
 def llm_enhance(text: str, style: str = "wan5b", timeout: int = 300, *, duration_s: float | None = None,
-                external_audio: bool = False) -> str:
+                external_audio: bool = False, lang: str = "en") -> str:
     paths = get_paths()
-    system = system_prompt(style, bool(text.strip()), duration_s, external_audio) + (
+    system = system_prompt(style, bool(text.strip()), duration_s, external_audio, lang) + (
         "\n\nNote: you cannot see the image(s). Rely only on the user's text and do not invent "
         "visual details (colors, clothing, places) that the user did not mention.")
     cmd = [str(paths.env_python("enhance")), str(paths.engine_scripts / "enhance_prompt.py"),
@@ -342,22 +392,25 @@ def _model_info(mid: str) -> dict:
 
 def enhance(text: str, backend: str = "auto", engine: str | None = None, model_id: str | None = None,
             workflow: str = "i2v", images: list[str] | None = None, duration_s: float | None = None,
-            external_audio: bool = False) -> tuple[str, dict]:
+            external_audio: bool = False, lang: str = "en") -> tuple[str, dict]:
     """Devuelve (prompt_mejorado, info). ``images``: [inicio] o [inicio, final].
 
-    ``duration_s`` ajusta cuántas acciones caben; ``external_audio`` (narración o música del
+    ``duration_s`` ajusta cuántas acciones caben; ``external_audio="dialogue"`` (2.2: el diálogo de los
+    personajes lo añade el planificador, sin pedir silencio); ``external_audio`` (narración o música del
     Estudio) evita que las skills con sonido escriban diálogos.
     """
     if backend not in BACKENDS:
         backend = "auto"
+    if lang not in LANGS:
+        lang = "en"
     images = [str(i) for i in (images or []) if i]
     style = skill_for(engine, model_id, workflow)
     sk = load_skill(style)
     base = {"style": style, "skill": style, "skill_name": sk.get("nombre"), "style_label": skill_label(style),
             "skill_file": sk["fichero"], "engine": engine, "workflow": workflow,
             "system_prompt_file": f"prompts/{base_file(sk, bool(text.strip()))}", "temperature": 0.0,
-            "duration_s": duration_s, "external_audio": bool(external_audio)}
-    kw = {"duration_s": duration_s, "external_audio": external_audio}
+            "duration_s": duration_s, "external_audio": external_audio if external_audio == "dialogue" else bool(external_audio), "lang": lang}
+    kw = {"duration_s": duration_s, "external_audio": external_audio, "lang": lang}
     errors: dict[str, str] = {}
 
     if backend in ("auto", "vlm") and vlm_available() and images:
@@ -384,7 +437,7 @@ def enhance(text: str, backend: str = "auto", engine: str | None = None, model_i
     info = {**base, "backend": "plantilla", "sees_image": False}
     if errors:
         info["errors"] = errors
-    return template_enhance(text, style, external_audio), info
+    return template_enhance(text, style, external_audio, lang), info
 
 
 def status() -> dict:

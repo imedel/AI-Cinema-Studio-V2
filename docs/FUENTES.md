@@ -104,3 +104,29 @@
 33. Pellegrino, F., Coupé, C. y Marsico, E. *A cross-language perspective on speech information rate*,
     Language 87(3), 2011: velocidad del habla (≈ 2,5 palabras/s) usada para el presupuesto de diálogo.
 
+## Versión 2.2: personajes e idioma de la mejora
+
+34. Lightricks. *LTX-2.5 IC-LoRA Ingredients* — https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients
+    (fichero `ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors`): hoja de referencia con los personajes
+    sobre fondo negro, primer plano frontal y vistas giradas, sin texto; se aplica con
+    `ltx-2-mlx ic-lora --lora … --video-conditioning hoja.png … --loop-still-references` y
+    `LTX2_LORA_MODE=unfused` con pesos cuantizados. Lightricks, *How to maintain character consistency
+    in AI video* (blog de LTX).
+35. ltx-2-mlx `docs/PIPELINES.md` (commit `fb838fb`): `--segment TEXT [LEN]` (*Prompt Relay*, solo en
+    `generate`, LEN en fotogramas latentes), `--image RUTA FOTOGRAMA FUERZA` repetible en `ic-lora` y
+    `a2v`, `a2v --distilled --audio` (vídeo guiado por audio, el resultado lleva la onda de entrada).
+36. Ruiz, N. et al. *DreamBooth: Fine Tuning Text-to-Image Diffusion Models for Subject-Driven
+    Generation*, CVPR 2023, arXiv:2208.12242 (3–5 imágenes por sujeto).
+37. Li, Z. et al. *PhotoMaker: Customizing Realistic Human Photos via Stacked ID Embedding*, CVPR 2024,
+    arXiv:2312.04461 (varias fotos de la misma persona mejoran la fidelidad de identidad).
+38. Pech-Pacheco, J. L. et al. *Diatom autofocusing in brightfield microscopy: a comparative study*,
+    ICPR 2000, doi:10.1109/ICPR.2000.903548 (nitidez por varianza del laplaciano).
+39. Krawetz, N. *Kind of Like That* (Hacker Factor, 2013): *difference hash* (dHash) para detectar
+    imágenes casi iguales.
+40. Oquab, M. et al. *DINOv2: Learning Robust Visual Features without Supervision*, arXiv:2304.07193
+    (2023): similitud coseno de los descriptores CLS para la comprobación de coherencia de personajes.
+41. Black Forest Labs. *FLUX.2 [klein] 4B* — https://huggingface.co/black-forest-labs/FLUX.2-klein-4B
+    (Apache-2.0, 4 pasos, edición con varias referencias) · *mflux* 0.24.0 (MIT)
+    https://github.com/mflux-community/mflux (`mflux-generate-flux2`, `mflux-generate-flux2-edit`).
+42. Lightricks, «Prompting for LTX-2» (https://github.com/Lightricks/LTX-2): un párrafo cronológico,
+    diálogo entre comillas para la voz nativa; base del encadenado «Primero… Después… Por último…».

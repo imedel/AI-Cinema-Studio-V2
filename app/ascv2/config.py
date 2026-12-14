@@ -32,6 +32,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "defaults_source": "plan",  # plan | evaluacion (Etapa 5)
     "prompt_enhance": False,
     "enhance_backend": "auto",  # auto | vlm | llm | plantilla
+    "enhance_lang": "en",  # 2.2: idioma del texto mejorado (en | es)
     "default_aspect": "auto",  # proporción preferida (formats.json)
     "default_exports": [],  # formatos que se crean al terminar cada vídeo (p. ej. ["h264@1080"])
     "seed_policy": "random",  # random | fixed

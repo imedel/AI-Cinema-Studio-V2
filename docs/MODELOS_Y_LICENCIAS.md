@@ -22,6 +22,8 @@ que queda registrado en `models/models.lock.json` junto con el SHA-256 de cada a
 | eval-clip | `openai/clip-vit-base-patch32` | 0,61 GB | métricas | MIT | se baja al evaluar |
 | tts-clone | `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` | 3,1 GB | clonar voces y narrar (2.1) | Apache 2.0 | opcional (pestaña Voces) |
 | tts-design | `mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit` | 3,1 GB | voces predefinidas y diseñadas (2.1) | Apache 2.0 | opcional (pestaña Voces) |
+| flux2-klein-4b | `black-forest-labs/FLUX.2-klein-4B` (formato diffusers) | 15,9 GB (≈ 8,6 GB en memoria a 8 bits) | crear y completar imágenes de personajes; colocarlos en los fotogramas (2.2) | Apache 2.0 | opcional (Personajes) |
+| ltx25-ingredients | `Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients` (*acceso restringido*) | 1,31 GB | identidad de personajes con hoja de referencia, solo con LTX-2.5 q8 (2.2) | LTX-2 Community | opcional (Personajes) |
 | stt-whisper | `mlx-community/whisper-large-v3-turbo` | 1,6 GB | transcripción y subtítulos automáticos (2.1) | MIT | opcional (pestaña Voces) |
 
 Totales aproximados (sin entornos): **Básico ≈ 41 GB · Recomendado ≈ 136 GB · Completo ≈ 193 GB**.
@@ -29,7 +31,7 @@ Los entornos de Python (MLX, PyTorch para métricas) suman ≈ 5–8 GB más.
 
 ## Licencias (resumen, no es asesoramiento legal)
 
-- **Apache 2.0** (Wan 2.2, FastWan, umT5, DINOv2, Qwen3): uso comercial permitido; conservar avisos al
+- **Apache 2.0** (Wan 2.2, FastWan, umT5, DINOv2, Qwen3, FLUX.2 [klein] 4B): uso comercial permitido; conservar avisos al
   redistribuir pesos.
 - **LTX-2.x Community License** (Lightricks): gratuita, también comercial, para personas/empresas con
   **< 10 M$ de ingresos anuales**; por encima, licencia de pago. Incluye una política de usos
@@ -38,6 +40,9 @@ Los entornos de Python (MLX, PyTorch para métricas) suman ≈ 5–8 GB más.
 - **MIT** (CLIP de OpenAI): solo para métricas. **Whisper** (OpenAI, MIT): transcripción.
 - **Voces clonadas**: solo con permiso de la persona. El Reglamento europeo de IA (UE 2024/1689, art. 50)
   obliga a indicar que un audio es sintético al publicarlo; ASCV2 pide confirmarlo al clonar.
+- **Personajes**: si un personaje es una persona real, solo con su permiso (derecho a la propia imagen);
+  ASCV2 exige marcarlo antes de aceptar fotos. Un vídeo con personas reales generado por IA también es
+  un contenido manipulado a efectos del art. 50 del Reglamento de IA y debe indicarse al publicarlo.
 
 El asistente muestra estos resúmenes con enlace al texto completo y registra la aceptación en
 `config.json` (`licenses_accepted`) antes de descargar.
@@ -50,6 +55,7 @@ El asistente muestra estos resúmenes con enlace al texto completo y registra la
 | ltx-2-mlx (dgrauet) | inferencia LTX-2.x en MLX | `fb838fbdde30b8f93b6bdf27099528946181c524` (v0.18.0) | MIT |
 | mlx-vlm (Blaizzy) | modelo de visión para mejorar el texto | 0.8.4 (lock del entorno `enhance`) | MIT |
 | mlx-audio (Blaizzy) | voz: Qwen3-TTS y Whisper | 0.6.10 (lock del entorno `tts`) | MIT |
+| mflux (Filip Strand y comunidad) | FLUX.2 [klein] en MLX: retratos, vistas y edición con referencias (2.2) | 0.24.0 (lock del entorno `image`) | MIT |
 | MLX (Apple) | framework | 0.32.5 (lock) | MIT |
 | uv (Astral) | gestor de entornos | 0.11.32 (SHA-256 verificado) | MIT / Apache 2.0 |
 | python-build-standalone | Python 3.12 portátil | vía uv | MPL 2.0 / PSF |

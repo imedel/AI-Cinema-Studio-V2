@@ -23,6 +23,16 @@ Describe **el camino** de una imagen a la otra: «se levanta de la silla y camin
 
 La mejora de texto usa la **skill «Fotograma a fotograma»**: compara las dos imágenes (con el modelo de visión), describe solo lo que cambia, explica el movimiento de cámara si el encuadre es distinto y termina exactamente en el último fotograma. Recibe la duración para repartir la transición por todo el clip.
 
+### Idioma del texto mejorado
+
+Debajo de la mejora eliges si el texto final va en **inglés** (recomendado: los modelos de vídeo se entrenaron con descripciones en inglés) o en **español** (más cómodo de leer y retocar; los modelos lo entienden, aunque pueden seguirlo algo peor). Lo que escribas entre comillas como diálogo se queda en su idioma. El valor por defecto se cambia en [Ajustes](#/ayuda/ajustes).
+
+![Idioma del texto mejorado](img/mejorar-idioma.webp)
+
+## Personajes (opcional)
+
+Puedes añadir **personajes con nombre** guardados en tu biblioteca: aparecen en la transición, se mueven, interactúan según su relación y pueden **hablar con la boca sincronizada**. Con personajes, el texto de la casilla 2 es opcional: describe solo el lugar o el ambiente. Todo se explica en [Personajes](#/ayuda/personajes).
+
 ## 3 · Calidad y fidelidad
 
 - **⚡ Borrador / 🎬 Final**: igual que en el Estudio.
@@ -39,7 +49,7 @@ Los mismos controles que el Estudio (proporción, duración, formatos de salida 
 
 ## Resultado
 
-Como en el Estudio: descargar, JSON, continuar desde el último fotograma, usar como fotograma 1, regenerar idéntico, exportar. La ficha indica *Fotograma a fotograma* y la fidelidad final usada.
+Como en el Estudio: descargar, JSON, continuar desde el último fotograma, usar como fotograma 1, regenerar idéntico, exportar. La ficha indica *Fotograma a fotograma* y la fidelidad final usada; con personajes, también la vía usada, la hoja de referencia, la pista de diálogo y la comprobación de coherencia.
 
 ## Consejos
 

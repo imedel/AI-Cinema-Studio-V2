@@ -37,3 +37,13 @@ Registros: `ASCV2/logs/instalacion.log` (instalador), `ASCV2/logs/lanzador.log` 
 | El siguiente vídeo de la cola tarda en empezar | ASCV2 espera a que se libere la memoria | Normal (máx. 60 s); ver `memory_release` en `video.json`. |
 | «Mi carpeta» aparece como no disponible | Disco desconectado | Conéctalo; los vídeos de esa carpeta vuelven a verse en *Proyectos*. |
 
+## Personajes (2.2)
+
+| Síntoma | Causa probable | Qué hacer |
+|---|---|---|
+| El personaje cambia de cara o de ropa | Pocas referencias o personaje ausente de los fotogramas | Completa las vistas del asesor, usa la hoja de referencia (*Ingredients* + LTX-2.5) o *Colocar con FLUX.2*, y activa la comprobación de coherencia. |
+| Mueve la boca quien no habla | Con varios personajes el modelo no siempre sabe qué boca mover | Quien habla, de cara a cámara y en primer término; menos personajes; frases en turnos separados. |
+| «Hoja de referencia» desactivada | Falta LTX-2.5 q8 o la IC-LoRA *Ingredients* (acceso restringido) | Acepta la licencia en Hugging Face e instálalas desde el Gestor, o usa *Fotogramas + descripción*. |
+| No se aceptan fotos del personaje | Falta el permiso de uso de la imagen | Márcalo en la ficha y guarda. |
+| Falta memoria con personajes | `ic-lora` o `a2v` con LTX-2.5 en 24 GB | *Ahorro de memoria*, *Borrador*, menos duración o resolución. |
+

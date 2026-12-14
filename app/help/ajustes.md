@@ -54,6 +54,7 @@ También puedes descomprimir el ZIP y abrir **Instalar ASCV2.command**. Si detec
 | **Semilla: Aleatoria** | Cada vídeo usa una semilla distinta: resultados variados. | Normal para explorar ideas. |
 | **Semilla: Fija** + **Semilla fija** | Todos los vídeos usan el mismo número: mismo resultado con los mismos ajustes. | Para comparar cambios de texto o de ajustes sin que influya el azar. |
 | **Mejorar el texto al generar (por defecto)** | Marca la casilla «Mejorar el texto» del Estudio al entrar. La mejora usa la **skill** del motor elegido. | Desactívala si siempre escribes tus textos a mano en inglés. |
+| **Idioma del texto mejorado (por defecto)** | Idioma con el que se abre el selector de la mejora: **Inglés** (recomendado) o **Español**. Se puede cambiar en cada vídeo. | Elige Español si prefieres leer y retocar los textos en tu idioma. |
 
 **Guardar preferencias** aplica los cambios.
 

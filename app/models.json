@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-12",
+  "updated": "2026-12-14",
   "notes": "Tamaños medidos sobre los ficheros publicados en Hugging Face el 11/12/2026. 'revision' = 'main' se resuelve al commit exacto en la primera descarga y queda fijado en models/models.lock.json (versión + SHA-256 de cada fichero). Para fijarlo antes, sustituye 'main' por el hash del commit.",
   "licenses": {
     "apache-2.0": {
@@ -398,6 +398,48 @@
       "optional": true,
       "notes": "Transcribe con marcas de tiempo el audio que subes o la narración (subtítulos .srt y quemados) y la grabación de referencia al clonar una voz. Whisper (OpenAI, MIT) en MLX.",
       "source_doc": "https://huggingface.co/mlx-community/whisper-large-v3-turbo"
+    },
+    "flux2-klein-4b": {
+      "label": "FLUX.2 [klein] 4B (crear personajes y colocarlos en los fotogramas)",
+      "repo": "black-forest-labs/FLUX.2-klein-4B",
+      "revision": "main",
+      "include": [
+        "model_index.json",
+        "scheduler/*",
+        "text_encoder/*",
+        "tokenizer/*",
+        "transformer/*",
+        "vae/*",
+        "LICENSE.md",
+        "README.md"
+      ],
+      "size_gb": 15.9,
+      "license": "apache-2.0",
+      "env": "image",
+      "engine": null,
+      "quant": "bf16 (se cuantiza a 8 bits al cargar: ≈8,6 GB)",
+      "gated": false,
+      "optional": true,
+      "notes": "Generador y editor de imágenes de Black Forest Labs (enero de 2026), 4 pasos destilados, edición con varias imágenes de referencia. ASCV2 lo usa con mflux (MLX nativo) para crear el retrato de un personaje desde su descripción, completar las vistas de referencia que faltan (tres cuartos, perfil, cuerpo entero) y colocar personajes en los fotogramas de «Fotograma a fotograma». Opcional.",
+      "source_doc": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B"
+    },
+    "ltx25-ingredients": {
+      "label": "LTX-2.5 IC-LoRA «Ingredients» (identidad de personajes)",
+      "repo": "Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients",
+      "revision": "main",
+      "include": [
+        "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors"
+      ],
+      "file": "ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors",
+      "size_gb": 1.31,
+      "license": "ltx-2-community",
+      "env": "ltx",
+      "engine": null,
+      "quant": "bf16 (LoRA, se aplica sin fusionar)",
+      "gated": true,
+      "optional": true,
+      "notes": "IC-LoRA oficial de Lightricks para LTX-2.5: condiciona el vídeo con una hoja de referencia (paneles de personajes sobre fondo negro) y mantiene su cara, peinado y ropa durante todo el plano. Solo con LTX-2.5 q8. Repositorio con acceso restringido: acepta la licencia en Hugging Face con tu cuenta (mismo token que LTX-2.5).",
+      "source_doc": "https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients"
     }
   },
   "packages": {
@@ -708,6 +750,12 @@
       "version": "0.11.32",
       "asset": "uv-aarch64-apple-darwin.tar.gz",
       "sha256": "ed336d0ba49db8ef89b2b41fffa372ce63bd032f22a56f001c265891aec32829"
+    },
+    "mflux": {
+      "pypi": "mflux",
+      "version": "0.24.0",
+      "license": "MIT",
+      "url": "https://github.com/mflux-community/mflux"
     }
   }
 }

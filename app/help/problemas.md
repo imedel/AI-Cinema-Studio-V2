@@ -48,6 +48,21 @@ Si algo falla, el mensaje en pantalla suele decir el motivo. Si no basta, los re
 | La voz clonada suena distinta | Grabación con ruido o texto de referencia incorrecto | Graba en un sitio silencioso y revisa que el texto escrito coincide exactamente con lo que se dice. |
 | El idioma de la voz suena raro | El idioma del texto no coincide con el elegido | Elige **Español** o **English** según el texto de la narración. |
 
+## Personajes (2.2)
+
+| Síntoma | Causa probable | Qué hacer |
+|---|---|---|
+| «Ya existe un personaje llamado…» | Los nombres son únicos porque las relaciones se guardan por nombre | Usa otro nombre o edita el personaje existente. |
+| No me deja subir fotos | Falta marcar el **permiso** de uso de la imagen | Marca la casilla de permiso en la ficha y guarda. |
+| El asesor dice «parece movida o desenfocada» | Nitidez (varianza del laplaciano) por debajo de 100 | Usa una foto enfocada, con buena luz y sin filtros de suavizado. |
+| «Hoja de referencia» desactivada | Falta LTX-2.5 q8 o la IC-LoRA **Ingredients** | Instálalas en el *Gestor de modelos* (Ingredients requiere aceptar su licencia en Hugging Face) o usa *Fotogramas + descripción*. |
+| El personaje cambia de cara o de ropa a mitad del vídeo | Pocas referencias, poco parecidas a los fotogramas, o personaje ausente de los fotogramas | Completa las vistas que pide el asesor, usa la hoja de referencia, pon al personaje en los fotogramas (o marca *Colocar con FLUX.2*) y activa la comprobación de coherencia. |
+| Habla el personaje que no es, o mueven la boca los dos | Con varios personajes el modelo no siempre sabe qué boca mover | Que quien habla mire a cámara o esté en primer término; separa las frases en turnos; prueba con menos personajes. |
+| La voz de LTX en español suena rara | La voz generada por LTX funciona mejor en inglés | Usa **Voces guardadas** con una voz de la pestaña *Voces*. |
+| «Voces guardadas» pide asignar voz | Un personaje que habla no tiene voz en su ficha | Asigna una voz en la ficha (pestaña *Voces* para crearla) e instala Qwen3-TTS Base. |
+| Aparecen palabras en español dentro de un texto en inglés | Las acciones e interacción se copian tal cual | Escríbelas en el idioma del texto (inglés por defecto). |
+| Falta memoria con la hoja de referencia | LTX-2.5 + IC-LoRA pide más memoria | Activa *Ahorro de memoria*, usa *Borrador*, baja duración o resolución, o cambia a *Fotogramas + descripción*. |
+
 ## Proyectos y carpetas
 
 | Síntoma | Causa probable | Qué hacer |

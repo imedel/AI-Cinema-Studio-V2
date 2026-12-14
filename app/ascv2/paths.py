@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-ENV_NAMES = ("core", "wan", "ltx", "enhance", "eval", "tts")
+ENV_NAMES = ("core", "wan", "ltx", "enhance", "eval", "tts", "image")
 
 
 @dataclass(frozen=True)
@@ -67,6 +67,11 @@ class Paths:
     def voices(self) -> Path:
         """Biblioteca de voces (2.1): una carpeta por voz con ref.wav y meta.json."""
         return self.root / "voces"
+
+    @property
+    def characters(self) -> Path:
+        """Biblioteca de personajes (2.2): una carpeta por personaje con meta.json y sus referencias."""
+        return self.root / "personajes"
 
     @property
     def logs(self) -> Path:

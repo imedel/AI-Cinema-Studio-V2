@@ -16,6 +16,7 @@ import subprocess
 import os
 import re
 import math
+import secrets
 import shutil
 import signal
 import socket
@@ -124,7 +125,15 @@ def status():
         "queue": len(manager().pending("gpu")),
         "projects_dirs": projects_dirs.status(),
         "voices_models": _voices_models(),
+        "characters_models": _characters_models(),
     }
+
+
+def _characters_models() -> dict:
+    from ascv2 import cast_pipeline, imagegen
+
+    return {"flux": imagegen.available(), "ingredients": manifest.is_installed(cast_pipeline.INGREDIENTS_ID),
+            "dino": manifest.is_installed("eval-dinov2")}
 
 
 def _voices_models() -> dict:
@@ -150,9 +159,11 @@ def api_formats():
 async def set_config(request: Request):
     body = await request.json()
     allowed = {"prompt_enhance", "enhance_backend", "seed_policy", "fixed_seed", "defaults", "engines",
-               "default_exports", "default_aspect", "projects_location"}
+               "default_exports", "default_aspect", "projects_location", "enhance_lang"}
     if "projects_location" in body and body["projects_location"] not in projects_dirs.LOCATIONS:
         raise HTTPException(400, "Ubicación no válida")
+    if "enhance_lang" in body and body["enhance_lang"] not in ("en", "es"):
+        raise HTTPException(400, "Idioma no válido")
     patch = {k: v for k, v in body.items() if k in allowed}
     return config.update(patch)
 
@@ -516,7 +527,10 @@ def _params_from_body(b: dict, require_prompt: bool = True) -> GenParams:
     img = _upload_path(b.get("upload"))
     if img is None:
         raise HTTPException(400, "Elige una imagen" if b.get("workflow") != "flf" else "Elige el fotograma inicial")
-    if require_prompt and not (b.get("prompt") or "").strip():
+    characters = _characters_from_body(b.get("characters")) if b.get("workflow") == "flf" else None
+    if b.get("characters") and b.get("workflow") != "flf":
+        raise HTTPException(400, "Los personajes son para «Fotograma a fotograma»")
+    if require_prompt and not (b.get("prompt") or "").strip() and not characters:
         raise HTTPException(400, "Escribe qué quieres que pase en el vídeo")
     cfg = config.load()
     seed = b.get("seed")
@@ -547,6 +561,9 @@ def _params_from_body(b: dict, require_prompt: bool = True) -> GenParams:
     if any(x not in known for x in exports):
         raise HTTPException(400, "Formato de salida desconocido")
     backend = b.get("enhance_backend") or cfg.get("enhance_backend", "auto")
+    lang = b.get("enhance_lang") or cfg.get("enhance_lang", "en")
+    if lang not in ("en", "es"):
+        raise HTTPException(400, "Idioma del texto mejorado no válido")
     fit = b.get("fit_mode", "auto")
     if fit not in ("auto", "crop", "pad"):
         raise HTTPException(400, "Ajuste no válido")
@@ -566,7 +583,16 @@ def _params_from_body(b: dict, require_prompt: bool = True) -> GenParams:
                      duration_s=_num(b.get("duration_s"), float), exports=exports,
                      mode=b.get("mode") or None, low_ram=b.get("low_ram"),
                      audio=_audio_from_body(b.get("audio")), subtitles=_subs_from_body(b.get("subtitles")),
-                     save_to=_save_to(b.get("save_to")))
+                     save_to=_save_to(b.get("save_to")), characters=characters, enhance_lang=lang)
+
+
+def _characters_from_body(block) -> dict | None:
+    from ascv2 import cast_pipeline
+
+    try:
+        return cast_pipeline.validate(block)
+    except cast_pipeline.CastError as e:
+        raise HTTPException(400, str(e)) from e
 
 
 def _save_to(v) -> str | None:
@@ -682,17 +708,37 @@ async def api_generate(request: Request):
         await run_in_threadpool(resolved_settings, p, name)
     except GenerationError as e:
         raise HTTPException(400, str(e)) from e
+    if p.characters:  # la vía (Ingredients exige LTX-2.5…) se comprueba antes de esperar en la cola
+        from ascv2 import cast_pipeline
+
+        try:
+            cast_pipeline.choose_pipeline(p.characters, manifest.engine_model(name, p.model_id) if name != "demo" else None)
+        except cast_pipeline.CastError as e:
+            raise HTTPException(400, str(e)) from e
 
     def run(task: Task):
         return _with_release(task, lambda: generate(p, lambda d: task.update(**d), task.cancel))
 
     label = "Fotograma a fotograma" if p.workflow == "flf" else name
-    title = f"{label}: {p.prompt[:50]}"
-    meta = {"workflow": p.workflow, "engine": name, "prompt": p.prompt[:300], "preset": p.preset,
+    title = f"{label}: {(p.prompt or _cast_title(p))[:50]}"
+    meta = {"workflow": p.workflow, "engine": name, "prompt": (p.prompt or _cast_title(p))[:300], "preset": p.preset,
+            "characters": [c["id"] for c in (p.characters or {}).get("cast", [])],
             "image_url": f"/files/_subidas/{Path(p.image).name}", "save_to": p.save_to or projects_dirs.location_default(),
             "audio": (p.audio or {}).get("source"), "subtitles": bool(p.subtitles),
             "duration_s": p.duration_s, "aspect": p.aspect}
     return _task_view(manager().submit("generate", title, run, lane="gpu", meta=meta))
+
+
+def _cast_title(p: GenParams) -> str:
+    from ascv2 import characters as chars
+
+    names = []
+    for c in (p.characters or {}).get("cast", []):
+        try:
+            names.append(chars.get(c["id"])["name"])
+        except chars.CharacterError:
+            pass
+    return ("con " + ", ".join(names)) if names else ""
 
 
 def _with_release(task: Task, fn):
@@ -772,9 +818,10 @@ async def api_enhance(request: Request):
         # El modelo local puede tardar: se ejecuta en un hilo para no congelar el servidor.
         dur = b.get("duration_s")
         dur = float(dur) if isinstance(dur, (int, float)) and 0 < float(dur) < 120 else None
+        lang = b.get("lang") or config.load().get("enhance_lang", "en")
         text, info = await run_in_threadpool(enh.enhance, b.get("prompt", ""), backend, engine,
                                              b.get("model") or None, workflow, images, dur,
-                                             bool(b.get("external_audio")))
+                                             bool(b.get("external_audio")), lang if lang in ("en", "es") else "en")
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, f"No se pudo mejorar el texto: {e}") from e
     return {"prompt": text, "info": info}
@@ -1276,6 +1323,216 @@ def voices_file(vid: str, name: str):
     if not p.is_file():
         raise HTTPException(404, "No encontrado")
     return FileResponse(p, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+# --- 2.2 · personajes (Fotograma a fotograma) --------------------------------------------------
+
+def _char_err(e: Exception) -> HTTPException:
+    msg = str(e)
+    return HTTPException(404 if "no existe" in msg else 400, msg)
+
+
+async def _json_dict(request: Request) -> dict:
+    b = await request.json()
+    if not isinstance(b, dict):
+        raise HTTPException(400, "Petición no válida")
+    return b
+
+
+@app.get("/api/characters")
+def characters_list():
+    from ascv2 import characters as chars
+    from ascv2 import scene_plan
+
+    return {"characters": chars.list_characters(), "catalog": chars.catalog(), "models": _characters_models(),
+            "entradas": scene_plan.ENTRADAS, "voice_modes": scene_plan.VOICE_MODES,
+            "identity_modes": scene_plan.IDENTITY_MODES}
+
+
+@app.post("/api/characters")
+async def characters_create(request: Request):
+    from ascv2 import characters as chars
+
+    b = await _json_dict(request)
+    try:
+        return chars.create(b)
+    except chars.CharacterError as e:
+        raise _char_err(e) from e
+
+
+@app.post("/api/characters/plan")
+async def characters_plan(request: Request):
+    """Vista previa del plan de la escena (tramos, tiempos, estilo de interacción) sin generar."""
+    from ascv2 import cast_pipeline
+    from ascv2 import characters as chars
+
+    b = await _json_dict(request)
+    try:
+        block = cast_pipeline.validate(b.get("characters"))
+    except cast_pipeline.CastError as e:
+        raise HTTPException(400, str(e)) from e
+    if not block:
+        raise HTTPException(400, "Elige al menos un personaje")
+    est = {k: v for k, v in b.items() if k not in ("characters", "audio", "subtitles")}
+    est["workflow"] = "flf"
+    p = _params_from_body(est, require_prompt=False)
+    name = _engine_for(p)
+    try:
+        st = await run_in_threadpool(resolved_settings, p, name)
+    except GenerationError as e:
+        raise HTTPException(400, str(e)) from e
+    model_id = manifest.engine_model(name, p.model_id) if name != "demo" else None
+    try:
+        pl = cast_pipeline.plan_for(block, b.get("prompt") or "", st["frames"] / st["fps"], st["frames"], st["fps"],
+                                    model_id)
+    except (cast_pipeline.CastError, chars.CharacterError) as e:
+        raise HTTPException(400, str(e)) from e
+    return {"plan": pl, "frames": st["frames"], "duration_s": st["duration_s"], "model": model_id}
+
+
+@app.get("/api/characters/{cid}")
+def characters_get(cid: str):
+    from ascv2 import characters as chars
+
+    try:
+        return chars.public(chars.get(cid))
+    except chars.CharacterError as e:
+        raise _char_err(e) from e
+
+
+@app.post("/api/characters/{cid}")
+async def characters_update(cid: str, request: Request):
+    from ascv2 import characters as chars
+
+    b = await _json_dict(request)
+    try:
+        return chars.update(cid, b)
+    except chars.CharacterError as e:
+        raise _char_err(e) from e
+
+
+@app.delete("/api/characters/{cid}")
+def characters_delete(cid: str):
+    from ascv2 import characters as chars
+
+    try:
+        chars.delete(cid)
+    except chars.CharacterError as e:
+        raise _char_err(e) from e
+    return {"deleted": cid}
+
+
+@app.post("/api/characters/{cid}/refs")
+async def characters_add_ref(cid: str, view: str = Form("frontal"), file: UploadFile = File(...)):
+    from ascv2 import characters as chars
+
+    try:
+        meta = chars.get(cid)
+    except chars.CharacterError as e:
+        raise _char_err(e) from e
+    if not meta.get("consent"):
+        raise HTTPException(400, "Marca primero en la ficha que tienes permiso para usar la imagen "
+                                 "(si es una persona real) y guarda")
+    tmp = get_paths().characters / "_subidas"
+    _purge_old(tmp, 24 * 3600)
+    src = await _save_upload(file, tmp, name=secrets.token_hex(8))  # nombre único: subidas simultáneas
+    try:
+        return await run_in_threadpool(chars.add_reference, cid, src, view)
+    except chars.CharacterError as e:
+        raise _char_err(e) from e
+    finally:
+        src.unlink(missing_ok=True)
+
+
+@app.post("/api/characters/{cid}/refs/{name}")
+async def characters_ref_view(cid: str, name: str, request: Request):
+    from ascv2 import characters as chars
+
+    b = await _json_dict(request)
+    try:
+        chars.ref_path(cid, name)
+        return chars.set_reference_view(cid, name, str(b.get("view") or ""))
+    except chars.CharacterError as e:
+        raise _char_err(e) from e
+
+
+@app.delete("/api/characters/{cid}/refs/{name}")
+def characters_ref_delete(cid: str, name: str):
+    from ascv2 import characters as chars
+
+    try:
+        chars.ref_path(cid, name)
+        return chars.remove_reference(cid, name)
+    except chars.CharacterError as e:
+        raise _char_err(e) from e
+
+
+@app.post("/api/characters/{cid}/advice")
+async def characters_advice(cid: str, request: Request):
+    """Consejo de referencias para unos usos concretos (sin guardar)."""
+    from ascv2 import characters as chars
+
+    b = await _json_dict(request)
+    usos = b.get("usos")
+    if usos is not None and (not isinstance(usos, list) or any(u not in chars.USES for u in usos)):
+        raise HTTPException(400, "Usos no válidos")
+    try:
+        return chars.advise(chars.get(cid), usos)
+    except chars.CharacterError as e:
+        raise _char_err(e) from e
+
+
+@app.post("/api/characters/{cid}/generate")
+async def characters_generate(cid: str, request: Request):
+    """FLUX.2 [klein]: retrato desde la descripción (``kind=retrato``) o vistas que faltan (``kind=vistas``)."""
+    from ascv2 import characters as chars
+    from ascv2 import imagegen
+
+    b = await _json_dict(request)
+    try:
+        meta = chars.get(cid)
+    except chars.CharacterError as e:
+        raise _char_err(e) from e
+    if not imagegen.available():
+        raise HTTPException(400, "Hace falta FLUX.2 [klein] 4B (Gestor de modelos, ≈16 GB, sin cuenta)")
+    kind = b.get("kind")
+    seed = b.get("seed")
+    seed = int(seed) if isinstance(seed, int) and 0 <= seed < 2**31 else int(time.time()) % 2**31
+    if kind == "retrato":
+        if not (meta.get("aspecto") or meta.get("aspecto_en")):
+            raise HTTPException(400, "Escribe primero el aspecto del personaje")
+
+        def run(task: Task):
+            return {"character": imagegen.create_portrait(cid, seed, lambda m: task.update(message=m), task.cancel)}
+        title = f"Retrato de «{meta['name']}»"
+    elif kind == "vistas":
+        views = b.get("views") or chars.advise(meta)["missing_views"]
+        if not isinstance(views, list) or not views or any(v not in chars.VIEWS for v in views):
+            raise HTTPException(400, "No hay vistas que crear")
+        if not meta.get("refs"):
+            raise HTTPException(400, "Sube o crea primero una imagen del personaje")
+
+        def run(task: Task):
+            return {"character": imagegen.complete_views(cid, views, seed, lambda m: task.update(message=m),
+                                                         task.cancel)}
+        title = f"Vistas de «{meta['name']}»"
+    else:
+        raise HTTPException(400, "Tipo de generación desconocido")
+    return _task_view(manager().submit("character", title, lambda t: _with_release(t, lambda: run(t)), lane="gpu",
+                                       meta={"character": cid, "kind": kind, "prompt": meta["name"]}))
+
+
+@app.get("/personajes/{cid}/{name}")
+def characters_file(cid: str, name: str):
+    from ascv2 import characters as chars
+
+    try:
+        p = chars.ref_path(cid, name)
+    except chars.CharacterError as e:
+        raise HTTPException(404, "No encontrado") from e
+    if not p.is_file():
+        raise HTTPException(404, "No encontrado")
+    return FileResponse(p, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 # --- 2.1 · actualizar desde un ZIP -------------------------------------------------------------

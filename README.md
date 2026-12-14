@@ -1,4 +1,4 @@
-# AI Studio Cinema V2 (ASCV2) · versión 2.1
+# AI Studio Cinema V2 (ASCV2) · versión 2.2
 
 **Animar una foto a partir de un texto (Image-to-Video) y crear vídeos que van de un fotograma a
 otro, 100 % en local, en un Mac con Apple Silicon.**
@@ -10,6 +10,10 @@ la foto) y **Fase 2 · Fotograma a fotograma** (vídeo del fotograma 1 al 2, de 
 *Versión 2.1*: mejora del texto con **skills por motor**, **audio y subtítulos** en el Estudio, **cola** de
 proyectos con **liberación de memoria** entre vídeos, carpeta de proyectos a elegir, pestaña **Voces**
 (clonar y voces predefinidas en español de España e inglés), **Actualizar** desde la app y ayuda ilustrada.
+*Versión 2.2*: **personajes con nombre** guardados en una biblioteca, que aparecen, interactúan según su
+relación y **hablan con la boca sincronizada** en «Fotograma a fotograma», con asesor de imágenes de
+referencia y coherencia de identidad (IC-LoRA *Ingredients*, DINOv2); idioma de la mejora del texto
+(inglés o español).
 Ver [CHANGELOG](CHANGELOG.md).
 
 ```
@@ -137,6 +141,12 @@ Todas están verificadas contra el código fuente de las librerías en los commi
 
 ## 4. Estado de las pruebas
 
+- **2.2**: 122 pruebas automáticas (`app/tests`, nuevas `test_v22.py` y `test_v22_revision.py`: biblioteca de
+  personajes y asesor de referencias, planificador por nombres y relaciones, reparto en latentes, pista de
+  diálogo sin solapes y rellenada hasta cubrir el clip, comandos `generate --segment`, `ic-lora` y `a2v` de
+  ltx-2-mlx, generación y regeneración de punta a punta con el motor demo, idioma de la mejora). Revisión de
+  código por un subagente independiente: 14 hallazgos (1 alto, 6 medios, 7 bajos), todos corregidos con
+  pruebas de regresión. La inferencia real (LTX, FLUX.2, Qwen3-TTS, DINOv2 en MLX) solo se puede probar en el Mac.
 - **2.1**: 98 pruebas automáticas (`app/tests`, incluidas las nuevas de `test_v21.py` y `test_v21_revision.py`: audio y subtítulos
   con ffmpeg real, cola, carpeta propia, voces con el modelo simulado, actualizador y ayuda) y la interfaz
   recorrida en un navegador headless para las capturas de la ayuda. La voz real (Qwen3-TTS/Whisper en

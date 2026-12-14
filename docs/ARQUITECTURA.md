@@ -146,6 +146,27 @@ H.264 libx264 CRF 18 → `h264_videotoolbox`; HEVC libx265 CRF 20 `hvc1` → `he
 - `updater.py`: valida el ZIP (zip-slip, enlaces, tamaño ≤ 300 MB/1 GB descomprimido, versión mayor),
   lo prepara en `runtime/update/` y lanza el instalador con `ASCV2_DESTINO` y `ASCV2_AUTO=1`.
 
+### 3.5 Personajes (2.2)
+
+- `characters.py`: biblioteca `ASCV2/personajes/<id>/` (`meta.json` + `ref_*.png`, ≤ 6). Nombre único
+  (normalizado sin tildes ni mayúsculas); relaciones **por nombre** (al renombrar se actualizan en los
+  demás). Asesor: vistas necesarias según los usos (habla → frontal + tres cuartos; camina → cuerpo
+  entero; gira → tres cuartos + perfil; interactúa → tres cuartos + cuerpo; espalda), recomendadas
+  `max(3, min(vistas + 1 si habla, 6))`; calidad por tamaño, varianza del laplaciano y dHash.
+  `build_sheet`: hoja de referencia sobre negro, una columna por personaje, sin texto.
+- `scene_plan.py`: tramos (apertura, una por frase, cierre) con tiempos a 2,5 palabras/s + 0,4 s; los
+  nombres se sustituyen por la descripción (completa en el texto global, corta y no ambigua en los
+  tramos); la relación de cada pareja (con sentido: profesional→cliente, etc.) fija el estilo y quién
+  lleva la conversación; reparto en latentes que suma `(N − 1)/8 + 1`.
+- `cast_pipeline.py`: valida la petición y elige la vía: `a2v` si hay voces guardadas (pista
+  `dialogo.wav` a 24 kHz montada sin solapes; el vídeo se alarga para que quepa, regla 8k+1),
+  `ic-lora` con la hoja si está *Ingredients* + LTX-2.5, si no `generate` con `--segment` por tramo.
+  Opcional: FLUX.2 coloca a los personajes en los fotogramas (`imagegen.py`, entorno `image`) y
+  `engine_scripts/character_check.py` mide el parecido con DINOv2 (2 muestras/s, rejillas 2×2 y 3×3).
+- `runner.py`: solo en el flujo *Fotograma a fotograma*; errores como «Personajes: …»; `video.json →
+  characters` (plan, vía, hoja, pista, comprobación) y `params.extra` para regenerar idéntico.
+- `enhance.py`: `lang` = `en`/`es` en plantilla, LLM y VLM (línea de idioma de salida en las instrucciones).
+
 ## 4. Trazabilidad (`video.json`)
 
 `ascv2_version`, `workflow` (`i2v` o `flf`), motor y preset; `model` (id, repo, **commit de los pesos**, cuantización); software

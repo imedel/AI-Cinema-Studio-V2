@@ -1,5 +1,48 @@
 # Cambios
 
+## 2.2.0 · Personajes con nombre en «Fotograma a fotograma» e idioma de la mejora del texto (2026-12-14)
+
+**Personajes (Fotograma a fotograma)**
+- Biblioteca de **personajes guardados** (`ASCV2/personajes/<id>/`): nombre único, aspecto (español e
+  inglés), papel, personalidad, voz de la pestaña Voces, **relaciones por nombre** (amigos, pareja,
+  familia, compañeros, profesional↔cliente, jefe↔empleado, profesor↔alumno, rivales, desconocidos),
+  usos previstos y permiso de imagen (obligatorio para subir fotos, comprobado también en el servidor).
+- **Asesor de referencias**: cuántas imágenes necesita cada personaje (mínimo 1, recomendadas 3–6 según
+  lo que vaya a hacer; DreamBooth, PhotoMaker y la guía de *Ingredients*), qué vista falta y por qué, y
+  control de calidad de cada foto: tamaño (≥ 768 px de lado corto), nitidez (varianza del laplaciano
+  ≥ 100) y duplicados (dHash, Hamming ≤ 6).
+- **Crear imágenes de referencia con FLUX.2 [klein] 4B** (opcional, Apache-2.0, `mflux` 0.24.0 en el
+  entorno nuevo `image`): retrato desde la descripción y vistas que faltan a partir de las fotos.
+- Hasta **4 personajes** por escena: cuándo aparece cada uno (inicio, final, ambos, entra, sale), qué
+  hace, **diálogo por turnos** y una interacción libre. Si no se describe, la interacción se **decide por
+  los nombres**: relación guardada entre cada pareja → estilo (saludo, distancia, gestos) y quién lleva
+  la conversación.
+- **Plan de la escena** antes de generar: tramos con tiempos, quién habla y el texto exacto que recibe
+  el modelo; aviso y botón «Usar N s» si el diálogo no cabe (≈ 2,5 palabras/s + 0,4 s por turno).
+- Tres vías con LTX (`ltx-2-mlx` fb838fb): **Prompt Relay** (`generate --segment`, un texto por franja de
+  tiempo), **hoja de referencia** (`ic-lora` con la IC-LoRA *Ingredients* de LTX-2.5 y una lámina de
+  personajes sobre negro) y **audio a vídeo** (`a2v`) con una pista de diálogo sintetizada con las voces
+  guardadas para la **sincronía labial**. Voz de LTX nativa como alternativa.
+- **Coherencia**: nombres sustituidos por la descripción en un texto global para todo el vídeo,
+  fotogramas como anclas, hoja de referencia, colocación opcional de los personajes en los fotogramas
+  con FLUX.2 y **comprobación** final con DINOv2 (parecido con las referencias a lo largo del vídeo).
+- Regenerar idéntico reutiliza hoja, pista de diálogo y fotogramas compuestos. Todo queda en `video.json`.
+
+**Mejorar el texto**
+- Nuevo selector **Idioma del texto mejorado: Inglés (recomendado) / Español** en el Estudio y en
+  Fotograma a fotograma (plantilla, LLM y modelo de visión), con valor por defecto en *Ajustes*.
+
+**Ayuda y documentación**
+- Sección nueva **Personajes** en la ayuda de la app, con capturas; actualizadas *Fotograma a fotograma*,
+  *Estudio*, *Ajustes*, *Gestor de modelos* y *Solución de problemas*. Nuevo documento Word
+  «Ayuda ASCV2 v2.2».
+- Revisión de código por un subagente independiente: 14 hallazgos, todos corregidos con pruebas de regresión
+  (`app/tests/test_v22_revision.py`). Los principales: la pista de diálogo se rellena con silencio hasta cubrir
+  todo el clip (a2v exige audio ≥ vídeo); regenerar una regeneración copia la pista y la hoja al trabajo nuevo;
+  sustitución de nombres en una sola pasada, sin distinguir tildes y también en el texto de la escena; la
+  mejora del texto no pide «solo sonido ambiente» cuando LTX genera el diálogo; la comprobación de coherencia
+  se puede cancelar; con 4 personajes FLUX.2 los coloca en dos pasadas; bloqueo al escribir las fichas.
+
 ## 2.1.0 · Skills por motor, audio y subtítulos, cola, voces y actualizar desde la app (2026-12-13)
 
 **Instalador e icono**

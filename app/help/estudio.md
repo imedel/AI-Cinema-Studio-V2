@@ -16,10 +16,11 @@ El **Estudio** convierte **una foto** en un vídeo. La pantalla tiene dos column
 Describe **el movimiento**, no la foto: el modelo ya ve lo que hay. Funciona bien la fórmula **sujeto + acción + cámara + ambiente**: «la mujer sonríe y gira la cabeza, la cámara se acerca despacio, luz cálida de atardecer».
 
 - **Atajos** (*Acercarse, Alejarse, Paneo, Órbita, Sonrisa, Viento, Agua, Fija*): añaden frases de movimiento probadas.
-- **Mejorar el texto al generar**: antes de generar, ASCV2 reescribe tu idea en inglés con las instrucciones **oficiales del motor** y una **skill específica del motor** (ver abajo). La etiqueta muestra qué vía se usará:
+- **Mejorar el texto al generar**: antes de generar, ASCV2 reescribe tu idea (en inglés o en español, según elijas) con las instrucciones **oficiales del motor** y una **skill específica del motor** (ver abajo). La etiqueta muestra qué vía se usará:
   - *mira tu foto · Qwen3-VL*: un modelo de visión **mira la imagen** (como los mejoradores oficiales de Wan y LTX). Es la mejor opción.
   - *LLM de texto · Qwen3*: reescribe sin ver la foto.
   - *plantilla sin IA*: reglas fijas, siempre disponible.
+- **Idioma del texto mejorado** (nuevo en 2.2): **Inglés** (recomendado, es el idioma con el que se entrenaron los modelos de vídeo) o **Español** (para leer y retocar el texto con comodidad; los modelos lo entienden, aunque pueden seguirlo algo peor). El diálogo entre comillas se queda en su idioma. El valor por defecto se elige en [Ajustes](#/ayuda/ajustes).
 - **✨ Mejorar ahora y revisar**: hace la mejora sin generar, para que leas el resultado. **Usar este texto** lo pone en la casilla (y desmarca la mejora automática para que se envíe tal cual).
 - **Skill del motor** y **Ver skill**: muestra la skill que se aplicará, su fundamento y las instrucciones completas que recibe el modelo.
 
