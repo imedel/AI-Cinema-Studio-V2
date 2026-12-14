@@ -111,6 +111,17 @@ En la escena eliges cuándo aparece cada uno, qué hace y el diálogo por turnos
 escena** muestra los tramos y el texto que recibe el modelo. Para la boca sincronizada con una voz
 propia usa *Voces guardadas*. Detalle completo en la ayuda de la app (*Personajes*).
 
+Desde la 2.2.1 el botón **＋ Crear avatar ahora** está siempre visible en este apartado (aunque la casilla
+esté sin marcar) y el avatar creado entra directamente en la escena.
+
+### Avatares (2.2.1)
+
+La pestaña **Avatares** muestra todos tus avatares (personajes) y permite crearlos, editarlos, borrarlos y
+llevarlos a la escena con **Usar en Fotograma a fotograma**. En **Carpeta de avatares** eliges una
+**carpeta fija** (por ejemplo `/Volumes/DiscoExterno/Avatares`) común a todos los proyectos. Puedes copiar
+allí los que ya tienes (sin borrar los originales) y volver cuando quieras a la predeterminada
+`ASCV2/personajes`. Si el disco de esa carpeta no está conectado, ASCV2 lo avisa y no guarda en otro sitio.
+
 ### Consejos (24 GB)
 
 - Cierra apps pesadas (navegadores con muchas pestañas, Photoshop) durante el render final.
@@ -163,7 +174,15 @@ Con el instalador (método clásico):
    instalador, en `logs/instalacion.log` (o en `$TMPDIR/ascv2-instalacion.log` si falló antes de
    encontrar la carpeta).
 
-## 8. Novedades de la 2.2
+## 8. Novedades de la 2.2.1
+
+- Pestaña **Avatares** con carpeta fija común a todos los proyectos (sección 3 bis).
+- **Crear avatar** siempre visible en *Fotograma a fotograma*.
+- Corregido: tras actualizar, el navegador podía seguir usando la interfaz anterior al reabrir ASCV2 (las
+  opciones nuevas «desaparecían»). Ahora la interfaz lleva la huella de su versión. Con versiones
+  anteriores basta con **Cmd + Mayús + R**.
+
+## 8 bis. Novedades de la 2.2
 
 - **Personajes** en *Fotograma a fotograma* (ver la sección 3 bis y la ayuda *Personajes* de la app).
 - **Idioma del texto mejorado**: inglés (recomendado) o español, en el Estudio y en Fotograma a

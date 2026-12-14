@@ -125,12 +125,109 @@ SOURCES = [
 ]
 
 
+# Una sola escritura de fichas a la vez (editor, subidas y tareas de FLUX.2 leen-modifican-escriben meta.json)
+_LOCK = threading.RLock()
+
+
+def _locked(fn):
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        with _LOCK:
+            return fn(*a, **kw)
+    return wrapper
+
+
 # --- biblioteca --------------------------------------------------------------------------------
 
+# 2.2.1 · Carpeta de avatares: la predeterminada (ASCV2/personajes) o una carpeta fija elegida por el
+# usuario (config.json → characters_dir), común a todos los proyectos. Si la carpeta propia no está
+# disponible (disco desconectado) no se usa otra en silencio: se avisa.
+
+def default_library() -> Path:
+    return get_paths().characters
+
+
+def configured_library() -> str | None:
+    v = config.load().get("characters_dir")
+    return str(v) if v else None
+
+
 def library() -> Path:
-    d = get_paths().characters
+    custom = configured_library()
+    if custom:
+        p = Path(custom).expanduser()
+        if not p.is_dir():
+            raise CharacterError(f"La carpeta de avatares no está disponible ({custom}): conecta el disco o vuelve a "
+                                 "la carpeta predeterminada en la pestaña Avatares.")
+        return p
+    d = default_library()
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def _count_in(root: Path) -> int:
+    try:
+        return sum(1 for d in root.iterdir() if d.is_dir() and not d.name.startswith("_")
+                   and (d / "meta.json").is_file())
+    except OSError:
+        return 0
+
+
+def folder_status() -> dict:
+    custom = configured_library()
+    available = (not custom) or Path(custom).expanduser().is_dir()
+    current = Path(custom).expanduser() if custom else default_library()
+    return {"default": str(default_library()), "custom": custom, "available": available,
+            "current": str(current), "location": "propia" if custom else "predeterminada",
+            "count": _count_in(current) if available else 0}
+
+
+@_locked
+def set_folder(custom: str | None, copy_existing: bool = True) -> dict:
+    """Cambia la carpeta de avatares. Con ``copy_existing`` copia los de la carpeta actual que falten en la nueva
+    (mismo id o mismo nombre: se conserva el de la carpeta nueva). Los originales no se borran."""
+    from ascv2 import projects_dirs
+
+    try:
+        src = library()
+    except CharacterError:
+        src = None
+    if custom in (None, ""):
+        dst = default_library()
+        dst.mkdir(parents=True, exist_ok=True)
+        new_value = None
+    else:
+        paths = get_paths()
+        try:
+            dst = projects_dirs.validate_user_folder(str(custom), [
+                (default_library(), "Esa carpeta está dentro de la carpeta predeterminada de avatares: elige otra"),
+                (paths.projects, "Esa carpeta está dentro de la carpeta de proyectos: elige otra")])
+        except projects_dirs.ProjectsDirError as e:
+            raise CharacterError(str(e)) from e
+        new_value = str(dst)
+    copied, skipped = [], []
+    if copy_existing and src is not None and src.resolve() != dst.resolve():
+        have_ids = {d.name for d in dst.iterdir() if d.is_dir()}
+        have_names = set()
+        for d in dst.iterdir():
+            m = config.read_json(d / "meta.json") if d.is_dir() else None
+            if m and m.get("name"):
+                have_names.add(_norm_name(m["name"]))
+        for d in sorted(src.iterdir()):
+            if not d.is_dir() or d.name.startswith("_"):
+                continue
+            m = config.read_json(d / "meta.json")
+            if not m or m.get("id") != d.name:
+                continue
+            if d.name in have_ids or _norm_name(m.get("name", "")) in have_names:
+                skipped.append(m.get("name") or d.name)
+                continue
+            shutil.copytree(d, dst / d.name)
+            copied.append(m.get("name") or d.name)
+    cfg = config.load()
+    cfg["characters_dir"] = new_value
+    config.save(cfg)
+    return {**folder_status(), "copied": copied, "skipped": skipped}
 
 
 def _slug(name: str) -> str:
@@ -210,18 +307,6 @@ def _validate_fields(data: dict, current: dict | None = None) -> dict:
 def _name_taken(name: str, except_id: str | None = None) -> bool:
     n = _norm_name(name)
     return any(_norm_name(c["name"]) == n and c["id"] != except_id for c in list_characters())
-
-
-# Una sola escritura de fichas a la vez (editor, subidas y tareas de FLUX.2 leen-modifican-escriben meta.json)
-_LOCK = threading.RLock()
-
-
-def _locked(fn):
-    @functools.wraps(fn)
-    def wrapper(*a, **kw):
-        with _LOCK:
-            return fn(*a, **kw)
-    return wrapper
 
 
 @_locked

@@ -33,6 +33,8 @@ Debajo de la mejora eliges si el texto final va en **inglés** (recomendado: los
 
 Puedes añadir **personajes con nombre** guardados en tu biblioteca: aparecen en la transición, se mueven, interactúan según su relación y pueden **hablar con la boca sincronizada**. Con personajes, el texto de la casilla 2 es opcional: describe solo el lugar o el ambiente. Todo se explica en [Personajes](#/ayuda/personajes).
 
+Desde la 2.2.1 el botón **＋ Crear avatar ahora** está siempre visible en este apartado, aunque la casilla *Añadir personajes* esté sin marcar. El avatar creado entra directamente en la escena y queda guardado en tu carpeta de avatares para otros proyectos. La biblioteca completa y la carpeta fija se gestionan en la pestaña [Avatares](#/ayuda/avatares).
+
 ## 3 · Calidad y fidelidad
 
 - **⚡ Borrador / 🎬 Final**: igual que en el Estudio.

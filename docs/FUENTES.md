@@ -130,3 +130,7 @@
     https://github.com/mflux-community/mflux (`mflux-generate-flux2`, `mflux-generate-flux2-edit`).
 42. Lightricks, «Prompting for LTX-2» (https://github.com/Lightricks/LTX-2): un párrafo cronológico,
     diálogo entre comillas para la voz nativa; base del encadenado «Primero… Después… Por último…».
+43. IETF, RFC 9111 *HTTP Caching* (2022), §4.2.2 «Calculating Heuristic Freshness» y §5.2.2.4 `no-cache`
+    — https://www.rfc-editor.org/rfc/rfc9111 · MDN, «HTTP caching: cache busting»
+    — https://developer.mozilla.org/en-US/docs/Web/HTTP/Caching#cache_busting. Base de la corrección de la 2.2.1
+    (huella de versión en las URL de `app.js`/`styles.css` y revalidación de `/static`).

@@ -1,5 +1,33 @@
 # Cambios
 
+## 2.2.1 · Pestaña Avatares con carpeta fija y la interfaz siempre al día tras actualizar (2026-12-14)
+
+**Corrección: «tras actualizar veía crear personaje y al reabrir desapareció»**
+- Causa: el navegador guardaba en caché `/static/app.js` (URL fija, sin `Cache-Control`), así que al
+  reabrir ASCV2 podía usar la interfaz de la versión anterior aunque el servidor ya fuera la 2.2.
+  Los navegadores aplican caché heurística a respuestas sin cabeceras de frescura (RFC 9111 §4.2.2).
+- `index.html` se sirve con la **huella** de `app.js` y `styles.css` (`?v=<sha256 12 hex>`), y todo
+  `/static` lleva `Cache-Control: no-cache` (el navegador revalida con ETag antes de usarlo).
+- La interfaz conoce su versión (`APP_VERSION`): si el servidor es de otra versión, recarga una vez.
+- Solución inmediata en versiones anteriores: **Cmd + Mayús + R** en la ventana de ASCV2.
+
+**Avatares**
+- Pestaña nueva **Avatares**: biblioteca de todos los avatares (personajes) con miniatura, estado de las
+  referencias, voz y papel; crear, editar, borrar y **Usar en Fotograma a fotograma**.
+- **Carpeta fija de avatares** (`config.json → characters_dir`), común a todos los proyectos: elegir con el
+  selector de macOS o escribiendo la ruta, copiar los avatares existentes (sin borrar los originales ni
+  sobrescribir los que ya estén), volver a la predeterminada (`ASCV2/personajes`) y abrir en el Finder.
+- Si la carpeta propia no está disponible (disco desconectado), no se usa otra en silencio: se avisa en
+  las dos pestañas y crear avatares falla con un mensaje claro.
+- En **Fotograma a fotograma** el botón **＋ Crear avatar ahora** está siempre visible (aunque la casilla
+  *Añadir personajes* esté sin marcar); el avatar creado entra directamente en la escena.
+- Carpetas elegidas por el usuario (proyectos y avatares): si la ruta es `/Volumes/<disco>/…` y el disco
+  no está conectado, se rechaza en lugar de crear la carpeta en el disco interno.
+- API: `GET/POST /api/characters/folder`, `POST /api/characters/folder/open`; `GET /api/characters`
+  devuelve `folder` y `folder_error`; `POST /api/settings/choose-folder` acepta `{"para": "avatares"}`.
+- Ayuda: sección nueva *Avatares*; *Personajes*, *Fotograma a fotograma* y *Solución de problemas*
+  actualizadas. 129 pruebas (nueva `test_v221.py`). Fuente: RFC 9111 (FUENTES 43).
+
 ## 2.2.0 · Personajes con nombre en «Fotograma a fotograma» e idioma de la mejora del texto (2026-12-14)
 
 **Personajes (Fotograma a fotograma)**

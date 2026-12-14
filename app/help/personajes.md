@@ -1,6 +1,6 @@
 # Personajes
 
-Novedad de la versión 2.2. En **Fotograma a fotograma** puedes añadir **personajes con nombre** al vídeo de transición: aparecen, se mueven, se relacionan entre ellos e incluso **hablan con la boca sincronizada**. Cada personaje se crea una vez y queda **guardado** en tu biblioteca para usarlo en otros vídeos.
+Novedad de la versión 2.2. En **Fotograma a fotograma** puedes añadir **personajes con nombre** al vídeo de transición: aparecen, se mueven, se relacionan entre ellos e incluso **hablan con la boca sincronizada**. Cada personaje (avatar) se crea una vez y queda **guardado** en tu biblioteca para usarlo en otros vídeos y proyectos. Desde la 2.2.1 la biblioteca tiene su propia pestaña, [Avatares](#/ayuda/avatares), con una **carpeta fija** que puedes elegir (por ejemplo en tu disco externo).
 
 ![Personajes en la escena](img/personajes-escena.webp)
 
@@ -13,7 +13,12 @@ Novedad de la versión 2.2. En **Fotograma a fotograma** puedes añadir **person
 
 ## 1 · Crear un personaje
 
-Activa **Añadir personajes** dentro de Fotograma a fotograma y pulsa **＋ Crear personaje**. Escribe el nombre; los nombres no se pueden repetir, porque las relaciones se guardan por nombre.
+Hay dos sitios para crearlo, y los dos guardan en la misma carpeta de avatares:
+
+- **Fotograma a fotograma → Personajes → ＋ Crear avatar ahora**. El botón está siempre a la vista, aunque la casilla *Añadir personajes* esté sin marcar. El avatar entra directamente en la escena.
+- **Pestaña [Avatares](#/ayuda/avatares) → ＋ Crear avatar**. Para preparar la biblioteca con calma, sin ningún vídeo abierto.
+
+Escribe el nombre. Los nombres no se pueden repetir, porque las relaciones se guardan por nombre.
 
 ![Crear personaje](img/personajes-nuevo.webp)
 

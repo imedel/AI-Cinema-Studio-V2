@@ -19,6 +19,7 @@ Si algo falla, el mensaje en pantalla suele decir el motivo. Si no basta, los re
 | No aparece el icono **ASCV2** | Se borró, o la instalación era anterior a 2.1 | Ejecuta el instalador y elige **Reparar**, o `bash ASCV2/app/lanzador/crear_app.sh`. El icono se crea en `~/Applications/ASCV2.app` y se añade al Dock. |
 | **Actualizar** dice que el ZIP no es válido | ZIP incompleto, de otra app, o descomprimido y vuelto a comprimir | Descarga de nuevo el ZIP original y elígelo **sin descomprimir**. |
 | **Actualizar** dice «no es más nueva» | El ZIP es la misma versión o una anterior | Comprueba el número de versión del ZIP. |
+| Tras actualizar **no veo las opciones nuevas** (p. ej. crear avatar) o vuelven a desaparecer al reabrir | El navegador usaba la interfaz guardada de la versión anterior (caché) | Pulsa **Cmd + Mayús + R** en la ventana de ASCV2 para recargar sin caché. Desde la 2.2.1 la interfaz lleva la huella de su versión y se recarga sola si no coincide, así que no vuelve a pasar. |
 | Tras actualizar no se abre | Fallo durante la instalación | Mira la ventana de Terminal y `logs/instalacion.log`. Puedes repetir con `Instalar ASCV2.command` → *Actualizar*: no se pierde nada. |
 | macOS pregunta si **Terminal** puede acceder a un volumen extraíble | Protección de privacidad para discos externos | Pulsa **Permitir**. Si lo denegaste: *Privacidad y seguridad → Archivos y carpetas → Terminal → Volúmenes extraíbles*. |
 | «El disco está en formato exFAT» | exFAT no admite bien enlaces ni permisos | Formatea el disco como **APFS** en *Utilidad de Discos* (copia antes tus datos) y reinstala. |
@@ -76,3 +77,12 @@ Si algo falla, el mensaje en pantalla suele decir el motivo. Si no basta, los re
 Borra `ASCV2/config.json` y vuelve a abrir ASCV2: reaparece el asistente de primer arranque. Para rehacer un entorno de Python concreto: `ascv2 envs sync <entorno> --force`.
 
 Más detalles técnicos en `docs/SOLUCION_PROBLEMAS.md`.
+
+## Avatares
+
+| Síntoma | Causa probable | Qué hacer |
+|---|---|---|
+| «La carpeta de avatares no está disponible» | La carpeta propia está en un disco que no está conectado | Conecta el disco y recarga. O, en [Avatares](#/ayuda/avatares), pulsa **Volver a la predeterminada**. No se ha borrado nada. |
+| «El disco … no está conectado» al elegir carpeta | La ruta empieza por `/Volumes/<disco>` y ese disco no está montado | Conecta el disco antes de elegir la carpeta. |
+| No veo en un proyecto un avatar que creé | Se creó cuando estaba activa otra carpeta de avatares | Elige esa carpeta en [Avatares](#/ayuda/avatares), o vuelve a la actual con *Copiar los avatares que ya tengo* marcado. Así se juntan en una sola carpeta. |
+

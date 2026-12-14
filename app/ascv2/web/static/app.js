@@ -1,5 +1,8 @@
 // ASCV2 — interfaz web (español, modo oscuro). Sin dependencias externas.
 
+// 2.2.1: versión de esta interfaz. Si el servidor es de otra versión (el navegador guardó un app.js viejo
+// tras actualizar), se recarga una vez para coger la interfaz nueva.
+const APP_VERSION = "2.2.1";
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const view = $("#view");
@@ -125,7 +128,13 @@ async function showSkill(id) {
 
 function barHtml(pct, indet = false) { return `<div class="bar ${indet ? "indeterminate" : ""}"><i style="width:${indet ? 35 : Math.max(0, Math.min(100, pct || 0))}%"></i></div>`; }
 
-async function refreshStatus() { S.status = await api("/api/status"); return S.status; }
+async function refreshStatus() { S.status = await api("/api/status"); checkVersion(S.status); return S.status; }
+function checkVersion(st) {
+  if (!st || !st.version || st.version === APP_VERSION) return;
+  const k = "ascv2-reload-" + st.version;
+  if (sessionStorage.getItem(k)) return;  // como mucho una recarga por versión (evita bucles)
+  sessionStorage.setItem(k, "1"); location.reload();
+}
 
 async function refreshIndicator() {
   try {
@@ -142,7 +151,7 @@ $("#task-indicator").addEventListener("click", () => (location.hash = "#/cola"))
 setInterval(refreshIndicator, 5000);
 
 // ---------- enrutado ----------
-const routes = { asistente: renderWizard, estudio: renderStudio, fotogramas: renderFlf, cola: renderQueue, proyectos: renderProjects, voces: renderVoices, modelos: renderModels, evaluacion: renderBench, ajustes: renderSettings, ayuda: renderHelp };
+const routes = { asistente: renderWizard, estudio: renderStudio, fotogramas: renderFlf, avatares: renderAvatars, cola: renderQueue, proyectos: renderProjects, voces: renderVoices, modelos: renderModels, evaluacion: renderBench, ajustes: renderSettings, ayuda: renderHelp };
 async function router() {
   stopAllPolls();
   const st = await refreshStatus().catch(() => null);
@@ -971,10 +980,14 @@ async function drawCast(ss) {
       <button class="small ghost" data-dlgdel="${i}" aria-label="Quitar frase">✕</button></div>`).join("");
   const seg = (name, obj, cur, disabled = {}) => `<div class="seg" role="radiogroup">${Object.entries(obj).map(([k, v]) => `<button type="button" data-${name}="${k}" class="${cur === k ? "on" : ""}" ${disabled[k] ? "disabled" : ""}>${esc(v)}</button>`).join("")}</div>`;
   box.innerHTML = `<h2>🎭 Personajes <span class="faint small">(opcional)</span></h2>
+    ${cd.folder_error ? `<div class="note err small">${esc(cd.folder_error)}</div>` : ""}
     <label class="check"><input type="checkbox" id="cast-on" ${c.on ? "checked" : ""}> <span>Añadir personajes con nombre que aparecen en el vídeo, se mueven, interactúan e incluso hablan con la boca sincronizada</span></label>
+    ${c.on ? "" : `<div class="row"><button id="newch0">＋ Crear avatar ahora</button><a href="#/avatares" class="small">Ver todos los avatares (${all.length})</a>
+      <span class="small faint">Se guardan en tu carpeta de avatares y sirven para todos los proyectos.</span></div>`}
     ${!c.on ? "" : `
     <p class="small muted" style="margin:0">Crea un personaje una vez (nombre, aspecto y unas fotos de referencia) y queda guardado para otros vídeos. Marca <b>En la escena</b> los que quieras (hasta ${cd.catalog.max_cast}). Las relaciones se guardan <b>por nombre</b> y deciden cómo interactúan.</p>
-    <div class="slots">${lib}<button class="slot" id="newch" style="min-height:90px;cursor:pointer">＋ Crear personaje</button></div>
+    <div class="slots">${lib}<button class="slot" id="newch" style="min-height:90px;cursor:pointer">＋ Crear avatar</button></div>
+    <p class="small faint" style="margin:0">Carpeta de avatares: <code>${esc(cd.folder.current)}</code> · <a href="#/avatares">gestionar en la pestaña Avatares</a></p>
     ${c.items.length ? `<div class="stack"><h3 style="margin:8px 0 0">En la escena</h3>${items}
       <h3 style="margin:8px 0 0">Diálogo <span class="faint small">(en orden de turno)</span></h3>${dlg || '<p class="small faint" style="margin:0">Sin frases: los personajes solo actúan.</p>'}
       <div class="row"><button class="small" id="dlgadd">＋ Añadir frase</button></div>
@@ -990,8 +1003,9 @@ async function drawCast(ss) {
       <div class="row"><button id="planbtn">🗺 Ver el plan de la escena</button><span class="small faint">Tramos, tiempos y cómo interactúan, sin generar.</span></div>
       <div id="planout"></div></div>` : '<p class="small faint">Marca al menos un personaje «En la escena».</p>'}`}`;
   $("#cast-on").onchange = () => { c.on = $("#cast-on").checked; drawCast(ss); };
+  $("#newch0")?.addEventListener("click", () => newCharacter(ss, true));
   if (!c.on) return;
-  $("#newch").onclick = () => newCharacter(ss);
+  $("#newch").onclick = () => newCharacter(ss, true);
   $$("[data-editch]").forEach((b) => (b.onclick = () => openCharEditor(b.dataset.editch, ss)));
   $$("[data-incast]").forEach((b) => (b.onchange = () => {
     const id = b.dataset.incast;
@@ -1043,14 +1057,92 @@ function castResultHtml(t) {
     ${chk ? `<dt>Coherencia</dt><dd class="small">${chk.skipped ? esc(chk.skipped) : chk.error ? `No se pudo comprobar: ${esc(chk.error)}` : (chk.advice || []).map(esc).join("<br>")}</dd>` : ""}`;
 }
 
-async function newCharacter(ss) {
-  const d = modal("Crear personaje", `<div class="stack"><div><label>Nombre</label><input id="nchname" maxlength="40" placeholder="Ej.: Ana"></div>
+// =====================================================================
+// AVATARES (2.2.1): biblioteca común a todos los proyectos, en una carpeta fija
+// =====================================================================
+async function renderAvatars() {
+  view.innerHTML = `<h1>Avatares</h1>
+    <p class="muted">Tus personajes (avatares) con nombre, aspecto, fotos de referencia, papel, relaciones y voz. Se guardan en <b>una carpeta fija</b>, fuera de los proyectos, así que <b>cualquier proyecto</b> puede usarlos. Los pones en un vídeo desde <a href="#/fotogramas">Fotograma a fotograma</a> (también puedes crearlos allí en el momento).</p>
+    <div class="card" id="avfolder"></div>
+    <div class="card"><div class="row between"><h2 style="margin:0">Biblioteca</h2><button class="primary" id="avnew">＋ Crear avatar</button></div><div id="avgrid" style="margin-top:12px"></div></div>`;
+  $("#avnew").onclick = () => newCharacter(null);
+  await drawAvatars();
+}
+
+async function drawAvatars() {
+  const grid = $("#avgrid"); if (!grid) return;
+  let cd;
+  try { cd = await charsData(true); } catch (e) { grid.innerHTML = `<div class="note err small">${esc(e.message)}</div>`; return; }
+  drawAvatarFolder(cd);
+  const inScene = (id) => S.flf.cast.items.some((x) => x.id === id);
+  grid.innerHTML = cd.folder_error ? `<div class="note err small">${esc(cd.folder_error)}</div>`
+    : !cd.characters.length ? '<p class="muted">Aún no tienes avatares. Pulsa <b>＋ Crear avatar</b>: nombre, aspecto y unas fotos (o créalas con FLUX.2 desde el aspecto).</p>'
+    : `<div class="slots wide">${cd.characters.map((ch) => `<div class="slot" style="display:flex;gap:10px;align-items:center">
+      ${charThumb(ch, 72)}<div style="flex:1;min-width:0"><b>${esc(ch.name)}</b>${ch.rol ? ` <span class="faint">· ${esc(ch.rol)}</span>` : ""}
+        <div><span class="pill ${lvlPill[ch.advice.level]}" title="${esc(ch.advice.summary)}">${ch.advice.have}/${ch.advice.recommended} imágenes</span>${ch.voice_id ? ' <span class="pill">🗣 voz</span>' : ""}${inScene(ch.id) ? ' <span class="pill accent">en la escena</span>' : ""}</div>
+        <div class="row" style="margin-top:6px;gap:6px"><button class="small" data-avuse="${esc(ch.id)}" ${inScene(ch.id) ? "disabled" : ""}>Usar en Fotograma a fotograma</button>
+          <button class="small ghost" data-avedit="${esc(ch.id)}">Editar</button><button class="small ghost danger" data-avdel="${esc(ch.id)}">Borrar</button></div></div></div>`).join("")}</div>`;
+  $$("[data-avedit]").forEach((b) => (b.onclick = () => openCharEditor(b.dataset.avedit, null)));
+  $$("[data-avdel]").forEach((b) => (b.onclick = (ev) => guard(async () => {
+    const ch = cd.characters.find((x) => x.id === b.dataset.avdel);
+    if (!confirm(`¿Borrar «${ch.name}» y sus imágenes? No se puede deshacer.`)) return;
+    await api(`/api/characters/${encodeURIComponent(ch.id)}`, { method: "DELETE" });
+    const c = S.flf.cast; c.items = c.items.filter((x) => x.id !== ch.id); c.dialogo = c.dialogo.filter((d) => d.id !== ch.id);
+    toast("Avatar borrado", "ok"); drawAvatars();
+  }, ev.target)));
+  $$("[data-avuse]").forEach((b) => (b.onclick = () => {
+    const c = S.flf.cast;
+    if (c.items.length >= cd.catalog.max_cast) return toast(`Como máximo ${cd.catalog.max_cast} personajes por vídeo: quita alguno en Fotograma a fotograma`, "err");
+    c.on = true; c.items.push({ id: b.dataset.avuse, entrada: "ambos", accion: "" });
+    toast("Añadido a la escena de Fotograma a fotograma", "ok"); location.hash = "#/fotogramas";
+  }));
+}
+
+function drawAvatarFolder(cd) {
+  const box = $("#avfolder"); if (!box) return;
+  const f = cd.folder; const mac = S.status?.is_mac;
+  box.innerHTML = `<h2>📁 Carpeta de avatares</h2>
+    <p class="small muted" style="margin-top:0">Todos los avatares que crees se guardan aquí y los ven todos los proyectos. Puedes usar una carpeta propia (por ejemplo en tu disco externo o en una carpeta sincronizada) para tenerlos siempre en el mismo sitio.</p>
+    <div class="row"><span class="pill ${f.available ? "ok" : "err"}">${f.location === "propia" ? "Carpeta propia" : "Predeterminada"}</span><code style="word-break:break-all">${esc(f.current)}</code>
+      <span class="small faint">${f.available ? `${f.count} avatar${f.count === 1 ? "" : "es"}` : "no disponible"}</span>${mac && f.available ? '<button class="small ghost" id="avopen">Abrir en el Finder</button>' : ""}</div>
+    ${f.available ? "" : '<div class="note warn small">No encuentro la carpeta: conecta el disco donde está o vuelve a la predeterminada. Tus avatares no se han borrado.</div>'}
+    <div class="row" style="margin-top:10px">${mac ? '<button id="avpick">Elegir carpeta…</button>' : ""}<input id="avpath" placeholder="/Volumes/DiscoExterno/Avatares" style="max-width:340px" value="${esc(f.custom || "")}"><button id="avsave">Usar esta carpeta</button>
+      ${f.custom ? '<button class="ghost" id="avdefault">Volver a la predeterminada</button>' : ""}</div>
+    <label class="check small"><input type="checkbox" id="avcopy" checked> <span>Copiar a la carpeta nueva los avatares que ya tengo <span class="faint">(los originales no se borran; si ya hay uno con el mismo nombre, se conserva el de la carpeta nueva)</span></span></label>
+    <p class="help">Predeterminada: <code>${esc(f.default)}</code>. La carpeta no puede estar dentro de la de proyectos ni de la predeterminada.</p>`;
+  const setFolder = (custom) => guard(async () => {
+    const r = await api("/api/characters/folder", { method: "POST", json: { custom, copy: $("#avcopy").checked } });
+    const extra = r.copied?.length ? ` · copiados: ${r.copied.length}` : "";
+    const sk = r.skipped?.length ? ` · ya estaban: ${r.skipped.join(", ")}` : "";
+    toast(`Carpeta de avatares: ${r.current}${extra}${sk}`, "ok");
+    S.chars = null; drawAvatars();
+  });
+  $("#avsave").onclick = () => { const v = $("#avpath").value.trim(); if (!v) return toast("Escribe la ruta o pulsa «Elegir carpeta…»", "err"); setFolder(v); };
+  $("#avdefault")?.addEventListener("click", () => setFolder(""));
+  $("#avopen")?.addEventListener("click", (ev) => guard(() => api("/api/characters/folder/open", { method: "POST" }), ev.target));
+  $("#avpick")?.addEventListener("click", (ev) => guard(async () => {
+    const r = await api("/api/settings/choose-folder", { method: "POST", json: { para: "avatares" } });
+    if (r.path) { $("#avpath").value = r.path; setFolder(r.path); }
+  }, ev.target));
+}
+
+function charsChanged(ss) {  // 2.2.1: refresca la vista abierta (escena o pestaña Avatares)
+  if ($("#castbox")) drawCast(ss && ss.cast ? ss : S.flf);
+  if ($("#avgrid")) drawAvatars();
+}
+async function newCharacter(ss, toScene = false) {
+  const d = modal("Crear avatar", `<div class="stack"><div><label>Nombre</label><input id="nchname" maxlength="40" placeholder="Ej.: Ana"></div>
     <p class="small muted">El nombre lo identifica en los diálogos y en las relaciones (debe ser único). Después añadirás su aspecto y sus fotos.</p>
     <button class="primary" id="nchgo">Crear y continuar</button></div>`);
   $("#nchname", d).focus();
   $("#nchgo", d).onclick = (ev) => guard(async () => {
     const ch = await api("/api/characters", { method: "POST", json: { name: $("#nchname", d).value } });
-    d.close(); await charsData(true); openCharEditor(ch.id, ss);
+    d.close(); const cd = await charsData(true);
+    if (toScene && ss && ss.cast) {  // creado desde «Fotograma a fotograma»: entra directamente en la escena
+      const c = ss.cast; c.on = true;
+      if (!c.items.some((x) => x.id === ch.id) && c.items.length < cd.catalog.max_cast) c.items.push({ id: ch.id, entrada: "ambos", accion: "" });
+    }
+    charsChanged(ss); openCharEditor(ch.id, ss);
   }, ev.target);
 }
 
@@ -1058,7 +1150,7 @@ async function openCharEditor(cid, ss) {
   const [cd, vd] = await Promise.all([charsData(true), voicesData().catch(() => ({ voices: [] }))]);
   let ch = await api(`/api/characters/${encodeURIComponent(cid)}`);
   const cat = cd.catalog; const others = cd.characters.filter((x) => x.id !== cid);
-  const d = modal(`Personaje · ${ch.name}`, `<div id="chedit"></div>`);
+  const d = modal(`Avatar · ${ch.name}`, `<div id="chedit"></div>`);
   const redraw = () => {
     const a = ch.advice;
     $("#chedit", d).innerHTML = `<div class="grid two"><div class="stack">
@@ -1073,7 +1165,7 @@ async function openCharEditor(cid, ss) {
         ${others.length ? others.map((o) => `<div class="row small"><span style="width:120px">${esc(o.name)}</span><select data-rel="${esc(o.name)}"><option value="">— sin definir —</option>${Object.entries(cat.relations).map(([k, v]) => `<option value="${k}" ${ch.relaciones[o.name] === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>`).join("") : '<p class="small faint" style="margin:0">Crea más personajes para relacionarlos.</p>'}</div>
       <div><label>¿Qué va a hacer en los vídeos?</label><div class="exports">${Object.entries(cat.uses).map(([k, v]) => `<label class="check small exp"><input type="checkbox" data-uso="${k}" ${ch.usos.includes(k) ? "checked" : ""}> ${esc(v)}</label>`).join("")}</div></div>
       <label class="check small"><input type="checkbox" id="chconsent" ${ch.consent ? "checked" : ""}> <span>Si es una persona real, tengo su permiso para usar su imagen${ch.voice_id ? " y su voz" : ""}.</span></label>
-      <div class="row"><button class="primary" id="chsave">Guardar</button><span class="spacer"></span><button class="danger small" id="chdel">Borrar personaje</button></div></div>
+      <div class="row"><button class="primary" id="chsave">Guardar</button><span class="spacer"></span><button class="danger small" id="chdel">Borrar avatar</button></div></div>
     <div class="stack">
       <div class="note ${a.level === "ok" ? "" : a.level === "err" ? "err" : "warn"} small"><b>Imágenes de referencia: ${a.have} de ${a.recommended} recomendadas</b> <span class="faint">(mínimo ${a.minimum}, máximo ${a.maximum})</span><br>${esc(a.summary)}
         <ul style="margin:6px 0 0;padding-left:18px">${a.needed_views.map((v) => `<li>${v.ok ? "✓" : "✗"} <b>${esc(v.label)}</b> — <span class="muted">${esc(v.why)}</span></li>`).join("")}</ul>
@@ -1095,11 +1187,11 @@ async function openCharEditor(cid, ss) {
       usos: $$("[data-uso]", d).filter((x) => x.checked).map((x) => x.dataset.uso),
       relaciones: Object.fromEntries($$("[data-rel]", d).filter((x) => x.value).map((x) => [x.dataset.rel, x.value])) });
     const save = async () => { ch = await api(`/api/characters/${encodeURIComponent(cid)}`, { method: "POST", json: collect() }); await charsData(true); };
-    E("#chsave").onclick = (ev) => guard(async () => { await save(); toast("Personaje guardado", "ok"); redraw(); drawCast(ss); }, ev.target);
+    E("#chsave").onclick = (ev) => guard(async () => { await save(); toast("Avatar guardado", "ok"); redraw(); charsChanged(ss); }, ev.target);
     $$("[data-uso]", d).forEach((x) => (x.onchange = () => guard(async () => { await save(); redraw(); })));
     E("#chdel").onclick = (ev) => guard(async () => {
       if (!confirm(`¿Borrar «${ch.name}» y sus imágenes? No se puede deshacer.`)) return;
-      await api(`/api/characters/${encodeURIComponent(cid)}`, { method: "DELETE" }); await charsData(true); d.close(); drawCast(ss);
+      await api(`/api/characters/${encodeURIComponent(cid)}`, { method: "DELETE" }); await charsData(true); d.close(); charsChanged(ss);
     }, ev.target);
     E("#addref")?.addEventListener("click", () => {
       if (!E("#chconsent").checked) return toast("Marca primero que tienes permiso para usar la imagen (si es una persona real)", "err");
@@ -1109,16 +1201,16 @@ async function openCharEditor(cid, ss) {
       const f = E("#reffile").files[0]; if (!f) return;
       await save();
       const fd = new FormData(); fd.append("file", f); fd.append("view", E("#newview").value);
-      ch = await api(`/api/characters/${encodeURIComponent(cid)}/refs`, { method: "POST", form: fd }); await charsData(true); redraw(); drawCast(ss);
+      ch = await api(`/api/characters/${encodeURIComponent(cid)}/refs`, { method: "POST", form: fd }); await charsData(true); redraw(); charsChanged(ss);
     }));
     $$("[data-rview]", d).forEach((x) => (x.onchange = () => guard(async () => { ch = await api(`/api/characters/${encodeURIComponent(cid)}/refs/${encodeURIComponent(x.dataset.rview)}`, { method: "POST", json: { view: x.value } }); redraw(); })));
-    $$("[data-rdel]", d).forEach((x) => (x.onclick = () => guard(async () => { ch = await api(`/api/characters/${encodeURIComponent(cid)}/refs/${encodeURIComponent(x.dataset.rdel)}`, { method: "DELETE" }); await charsData(true); redraw(); drawCast(ss); })));
+    $$("[data-rdel]", d).forEach((x) => (x.onclick = () => guard(async () => { ch = await api(`/api/characters/${encodeURIComponent(cid)}/refs/${encodeURIComponent(x.dataset.rdel)}`, { method: "DELETE" }); await charsData(true); redraw(); charsChanged(ss); })));
     const gen = (kind) => (ev) => guard(async () => {
       await save();
       const t = await api(`/api/characters/${encodeURIComponent(cid)}/generate`, { method: "POST", json: { kind } });
       pollTask(t.id, async (tk) => {
         const el = E("#chtask"); if (!el) return;
-        if (tk.state === "done") { ch = await api(`/api/characters/${encodeURIComponent(cid)}`); await charsData(true); redraw(); drawCast(ss); toast("Imágenes creadas", "ok"); return; }
+        if (tk.state === "done") { ch = await api(`/api/characters/${encodeURIComponent(cid)}`); await charsData(true); redraw(); charsChanged(ss); toast("Imágenes creadas", "ok"); return; }
         el.innerHTML = tk.state === "error" ? `<div class="note err small">${esc(tk.error)}</div>` : tk.state === "cancelled" ? "" :
           `<div class="note small">${tk.state === "queued" ? "En cola (espera a que termine la tarea de la GPU en curso)…" : esc(tk.message || "Creando…")}</div>${barHtml(0, true)}`;
       });

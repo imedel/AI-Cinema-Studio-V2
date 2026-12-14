@@ -33,6 +33,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "prompt_enhance": False,
     "enhance_backend": "auto",  # auto | vlm | llm | plantilla
     "enhance_lang": "en",  # 2.2: idioma del texto mejorado (en | es)
+    "characters_dir": None,  # 2.2.1: carpeta fija de avatares (None = ASCV2/personajes)
     "default_aspect": "auto",  # proporción preferida (formats.json)
     "default_exports": [],  # formatos que se crean al terminar cada vídeo (p. ej. ["h264@1080"])
     "seed_policy": "random",  # random | fixed

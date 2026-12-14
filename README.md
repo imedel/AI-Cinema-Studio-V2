@@ -1,4 +1,4 @@
-# AI Studio Cinema V2 (ASCV2) · versión 2.2
+# AI Studio Cinema V2 (ASCV2) · versión 2.2.1
 
 **Animar una foto a partir de un texto (Image-to-Video) y crear vídeos que van de un fotograma a
 otro, 100 % en local, en un Mac con Apple Silicon.**
@@ -14,6 +14,8 @@ proyectos con **liberación de memoria** entre vídeos, carpeta de proyectos a e
 relación y **hablan con la boca sincronizada** en «Fotograma a fotograma», con asesor de imágenes de
 referencia y coherencia de identidad (IC-LoRA *Ingredients*, DINOv2); idioma de la mejora del texto
 (inglés o español).
+*Versión 2.2.1*: pestaña **Avatares** con una **carpeta fija** común a todos los proyectos, botón de crear
+avatar siempre visible en «Fotograma a fotograma» y la interfaz se renueva sola tras actualizar (sin caché vieja).
 Ver [CHANGELOG](CHANGELOG.md).
 
 ```
@@ -141,6 +143,11 @@ Todas están verificadas contra el código fuente de las librerías en los commi
 
 ## 4. Estado de las pruebas
 
+- **2.2.1**: 129 pruebas automáticas (nueva `test_v221.py`: huella de versión en `index.html` y
+  `Cache-Control: no-cache` en `/static`, `APP_VERSION` = versión del paquete, carpeta de avatares
+  —cambiar, copiar sin sobrescribir, volver, rutas no válidas, disco desconectado— y selector solo en macOS).
+  Interfaz comprobada con Playwright (Chromium): crear desde Fotograma a fotograma, pestaña Avatares,
+  carpeta propia, «Usar en Fotograma a fotograma» y recarga única por versión distinta, sin errores de consola.
 - **2.2**: 122 pruebas automáticas (`app/tests`, nuevas `test_v22.py` y `test_v22_revision.py`: biblioteca de
   personajes y asesor de referencias, planificador por nombres y relaciones, reparto en latentes, pista de
   diálogo sin solapes y rellenada hasta cubrir el clip, comandos `generate --segment`, `ic-lora` y `a2v` de

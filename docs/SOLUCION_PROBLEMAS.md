@@ -47,3 +47,12 @@ Registros: `ASCV2/logs/instalacion.log` (instalador), `ASCV2/logs/lanzador.log` 
 | No se aceptan fotos del personaje | Falta el permiso de uso de la imagen | Márcalo en la ficha y guarda. |
 | Falta memoria con personajes | `ic-lora` o `a2v` con LTX-2.5 en 24 GB | *Ahorro de memoria*, *Borrador*, menos duración o resolución. |
 
+## Avatares e interfaz tras actualizar (2.2.1)
+
+| Síntoma | Causa | Qué hacer |
+|---|---|---|
+| Tras actualizar no aparecen las opciones nuevas, o aparecen y al reabrir desaparecen | El navegador usaba el `app.js` guardado de la versión anterior | **Cmd + Mayús + R** en la ventana de ASCV2. Desde la 2.2.1 no vuelve a pasar: la interfaz lleva la huella de su versión y se recarga sola. |
+| «La carpeta de avatares no está disponible» | La carpeta propia está en un disco desconectado | Conecta el disco y recarga, o *Avatares → Volver a la predeterminada*. No se borra nada. |
+| «El disco … no está conectado» al elegir carpeta | Ruta `/Volumes/<disco>/…` con el disco sin montar | Conecta el disco antes de elegirla. |
+| Falta un avatar en un proyecto | Se creó con otra carpeta de avatares activa | Elige esa carpeta, o vuelve a la actual con *Copiar los avatares que ya tengo*. |
+

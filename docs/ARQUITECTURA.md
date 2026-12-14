@@ -167,6 +167,21 @@ H.264 libx264 CRF 18 → `h264_videotoolbox`; HEVC libx265 CRF 20 `hvc1` → `he
   characters` (plan, vía, hoja, pista, comprobación) y `params.extra` para regenerar idéntico.
 - `enhance.py`: `lang` = `en`/`es` en plantilla, LLM y VLM (línea de idioma de salida en las instrucciones).
 
+### 3.6 Avatares y caché de la interfaz (2.2.1)
+
+- `characters.library()`: carpeta propia (`config.characters_dir`) o la predeterminada
+  `paths.characters`. Si la propia no existe lanza `CharacterError` (no se cae a otra en silencio);
+  `GET /api/characters` lo devuelve como `folder_error` con estado 200 para que la interfaz siga viva.
+  `set_folder(custom, copy_existing)` valida con `projects_dirs.validate_user_folder` (prohíbe la
+  predeterminada y la de proyectos), copia con `shutil.copytree` los avatares que falten por id o nombre
+  normalizado y guarda la configuración; todo bajo el `RLock` de la biblioteca.
+- `projects_dirs.validate_user_folder(path, forbid)`: reglas comunes a la carpeta de proyectos y a la de
+  avatares (absoluta, no del sistema, no interna de ASCV2, disco `/Volumes/<x>` montado, escribible).
+- Interfaz: `GET /` sustituye `/static/app.js` y `/static/styles.css` por `…?v=<sha256[:12]>` (calculado
+  con caché por `mtime_ns`) y se sirve con `no-store`; `/static` es un `StaticFiles` que añade
+  `Cache-Control: no-cache` (revalidación con ETag). `app.js` compara `APP_VERSION` con `/api/status →
+  version` y recarga una vez por versión (guardia en `sessionStorage`).
+
 ## 4. Trazabilidad (`video.json`)
 
 `ascv2_version`, `workflow` (`i2v` o `flf`), motor y preset; `model` (id, repo, **commit de los pesos**, cuantización); software

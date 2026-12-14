@@ -28,7 +28,7 @@ from typing import Any
 
 from starlette.concurrency import run_in_threadpool
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
@@ -1156,14 +1156,18 @@ async def settings_projects_set(request: Request):
 
 
 @app.post("/api/settings/choose-folder")
-def choose_folder():
+async def choose_folder(request: Request):
     """Abre el selector de carpetas de macOS (el servidor corre en el propio Mac del usuario)."""
     if not sysinfo.IS_MAC:
         raise HTTPException(400, "El selector de carpetas solo está disponible en macOS: escribe la ruta")
-    import subprocess
-
-    script = ('POSIX path of (choose folder with prompt "Elige la carpeta donde ASCV2 guardará tus proyectos")')
-    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=600)
+    try:
+        b = await request.json()
+    except Exception:  # noqa: BLE001 - cuerpo vacío: selector de proyectos
+        b = {}
+    what = "tus avatares" if isinstance(b, dict) and b.get("para") == "avatares" else "tus proyectos"
+    script = f'POSIX path of (choose folder with prompt "Elige la carpeta donde ASCV2 guardará {what}")'
+    r = await run_in_threadpool(lambda: subprocess.run(["osascript", "-e", script], capture_output=True, text=True,
+                                                       timeout=600))
     if r.returncode != 0:
         return {"path": None, "cancelled": True}
     return {"path": r.stdout.strip().rstrip("/") or None, "cancelled": False}
@@ -1344,9 +1348,48 @@ def characters_list():
     from ascv2 import characters as chars
     from ascv2 import scene_plan
 
-    return {"characters": chars.list_characters(), "catalog": chars.catalog(), "models": _characters_models(),
-            "entradas": scene_plan.ENTRADAS, "voice_modes": scene_plan.VOICE_MODES,
+    try:
+        lst, err = chars.list_characters(), None
+    except chars.CharacterError as e:  # carpeta propia de avatares desconectada: la pestaña sigue funcionando
+        lst, err = [], str(e)
+    return {"characters": lst, "folder": chars.folder_status(), "folder_error": err, "catalog": chars.catalog(),
+            "models": _characters_models(), "entradas": scene_plan.ENTRADAS, "voice_modes": scene_plan.VOICE_MODES,
             "identity_modes": scene_plan.IDENTITY_MODES}
+
+
+# --- 2.2.1 · carpeta fija de avatares -----------------------------------------------------------------
+
+@app.get("/api/characters/folder")
+def characters_folder():
+    from ascv2 import characters as chars
+
+    return chars.folder_status()
+
+
+@app.post("/api/characters/folder")
+async def characters_folder_set(request: Request):
+    from ascv2 import characters as chars
+
+    b = await _json_dict(request)
+    try:
+        return await run_in_threadpool(chars.set_folder, b.get("custom") or None, bool(b.get("copy", True)))
+    except chars.CharacterError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.post("/api/characters/folder/open")
+def characters_folder_open():
+    """Muestra la carpeta de avatares en el Finder (el servidor corre en el Mac del usuario)."""
+    from ascv2 import characters as chars
+
+    if not sysinfo.IS_MAC:
+        raise HTTPException(400, "Solo disponible en macOS")
+    try:
+        d = chars.library()
+    except chars.CharacterError as e:
+        raise HTTPException(400, str(e)) from e
+    subprocess.run(["open", str(d)], capture_output=True, timeout=30)
+    return {"ok": True, "path": str(d)}
 
 
 @app.post("/api/characters")
@@ -1612,12 +1655,40 @@ def help_files(path: str):
 
 
 
+_ASSET_V: dict = {}
+
+
+def _asset_version() -> str:
+    """Huella de app.js + styles.css: cambia con cada versión, así el navegador nunca usa la interfaz vieja."""
+    key = tuple((STATIC / f).stat().st_mtime_ns for f in ("app.js", "styles.css"))
+    if _ASSET_V.get("key") != key:
+        h = hashlib.sha256()
+        for f in ("app.js", "styles.css"):
+            h.update((STATIC / f).read_bytes())
+        _ASSET_V.update(key=key, v=h.hexdigest()[:12])
+    return _ASSET_V["v"]
+
+
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
+    v = _asset_version()
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = html.replace('/static/app.js"', f'/static/app.js?v={v}"').replace('/static/styles.css"',
+                                                                            f'/static/styles.css?v={v}"')
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+class _RevalidatedStatic(StaticFiles):
+    """Estáticos que el navegador guarda pero siempre comprueba (ETag) antes de usar: tras actualizar
+    ASCV2 nunca se queda con el app.js de la versión anterior (2.2.1)."""
+
+    async def get_response(self, path, scope):
+        r = await super().get_response(path, scope)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
+app.mount("/static", _RevalidatedStatic(directory=STATIC), name="static")
 
 
 def _mount_files() -> None:

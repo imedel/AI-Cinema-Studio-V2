@@ -53,6 +53,14 @@ def custom_root() -> Path | None:
 
 def validate_custom(path: str) -> Path:
     """Comprueba que una carpeta elegida por el usuario sirve para guardar proyectos."""
+    return validate_user_folder(path, [(default_root(), "Esa carpeta está dentro de la carpeta predeterminada: elige otra")])
+
+
+def validate_user_folder(path: str, forbid: list[tuple[Path, str]] = ()) -> Path:
+    """Carpeta elegida por el usuario (proyectos 2.1, avatares 2.2.1): absoluta, suya, escribible y fuera de ASCV2.
+
+    ``forbid``: carpetas (y su contenido) que tampoco valen, con el mensaje para cada una.
+    """
     if not path or not isinstance(path, str):
         raise ProjectsDirError("Elige una carpeta")
     p = Path(path).expanduser()
@@ -69,14 +77,18 @@ def validate_custom(path: str) -> Path:
             raise ProjectsDirError("Esa es una carpeta del sistema: elige una carpeta tuya (por ejemplo en Documentos o en un disco de datos)")
     if p.parent == Path("/Volumes"):
         raise ProjectsDirError("Elige o crea una carpeta dentro del disco (por ejemplo /Volumes/Datos/Videos), no el disco entero")
+    if len(p.parts) > 2 and p.parts[1] == "Volumes" and not Path("/Volumes", p.parts[2]).is_dir():
+        # 2.2.1: no crear «/Volumes/Disco/...» en el disco interno cuando el externo no está conectado
+        raise ProjectsDirError(f"El disco «{p.parts[2]}» no está conectado: conéctalo y vuelve a intentarlo")
     paths = get_paths()
     for inside in (paths.app, paths.root / "app", paths.runtime, paths.envs, paths.models, paths.voices, paths.logs):
         r = inside.resolve()
         if p == r or r in p.parents:
             raise ProjectsDirError("Esa carpeta es interna de ASCV2: elige otra")
-    d = default_root().resolve()
-    if p == d or d in p.parents:
-        raise ProjectsDirError("Esa carpeta está dentro de la carpeta predeterminada: elige otra")
+    for f, msg in forbid:
+        d = Path(f).resolve()
+        if p == d or d in p.parents:
+            raise ProjectsDirError(msg)
     root = paths.root.resolve()
     if p == root or p in root.parents:
         raise ProjectsDirError("Esa carpeta contiene ASCV2: elige una carpeta distinta")

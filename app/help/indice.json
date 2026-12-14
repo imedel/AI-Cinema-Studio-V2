@@ -1,10 +1,11 @@
 {
-  "version": "2.2.0",
+  "version": "2.2.1",
   "sections": [
     {"id": "primeros-pasos", "title": "Primeros pasos", "icon": "🚀"},
     {"id": "estudio", "title": "Estudio", "icon": "🎬"},
     {"id": "fotogramas", "title": "Fotograma a fotograma", "icon": "🎞️"},
     {"id": "personajes", "title": "Personajes", "icon": "🎭"},
+    {"id": "avatares", "title": "Avatares", "icon": "🗂️"},
     {"id": "cola", "title": "Cola", "icon": "⏳"},
     {"id": "proyectos", "title": "Proyectos", "icon": "📁"},
     {"id": "voces", "title": "Voces", "icon": "🗣️"},
