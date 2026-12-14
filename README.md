@@ -1,4 +1,4 @@
-# AI Studio Cinema V2 (ASCV2) · versión 2.2.1
+# AI Studio Cinema V2 (ASCV2) · versión 2.2.2
 
 **Animar una foto a partir de un texto (Image-to-Video) y crear vídeos que van de un fotograma a
 otro, 100 % en local, en un Mac con Apple Silicon.**
@@ -16,6 +16,8 @@ referencia y coherencia de identidad (IC-LoRA *Ingredients*, DINOv2); idioma de 
 (inglés o español).
 *Versión 2.2.1*: pestaña **Avatares** con una **carpeta fija** común a todos los proyectos, botón de crear
 avatar siempre visible en «Fotograma a fotograma» y la interfaz se renueva sola tras actualizar (sin caché vieja).
+*Versión 2.2.2*: corregida la hoja de referencia de LTX (faltaba `ffprobe`) y DINOv2 se puede descargar desde el
+Gestor de modelos y desde Personajes.
 Ver [CHANGELOG](CHANGELOG.md).
 
 ```
@@ -143,6 +145,12 @@ Todas están verificadas contra el código fuente de las librerías en los commi
 
 ## 4. Estado de las pruebas
 
+- **2.2.2**: 134 pruebas automáticas. La nueva `test_v222.py` comprueba:
+  - `ffprobe_lite` frente a la llamada exacta de ltx-2-mlx (H.264 con audio, NTSC, PNG);
+  - el lanzador en `runtime/bin`: idempotente, no pisa un ffprobe real y usa rutas relativas;
+  - la pista de error;
+  - DINOv2 visible y descargable.
+  Interfaz comprobada con Playwright: la fila de DINOv2 en el Gestor y el botón de descarga en Personajes.
 - **2.2.1**: 129 pruebas automáticas (nueva `test_v221.py`: huella de versión en `index.html` y
   `Cache-Control: no-cache` en `/static`, `APP_VERSION` = versión del paquete, carpeta de avatares
   —cambiar, copiar sin sobrescribir, volver, rutas no válidas, disco desconectado— y selector solo en macOS).

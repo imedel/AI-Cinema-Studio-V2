@@ -1,5 +1,27 @@
 # Cambios
 
+## 2.2.2 · Correcciones: hoja de referencia de LTX (ffprobe) y DINOv2 en el Gestor de modelos (2026-12-14)
+
+- **Corregido: «El motor terminó con error (código 1)» al generar con personajes y la hoja de referencia**
+  (IC-LoRA *Ingredients*). En el registro aparecía `RuntimeError: ffprobe not found on PATH`.
+  - Causa: ltx-2-mlx (`ltx_core_mlx.utils.ffmpeg.probe_video_info`) lee la hoja con `ffprobe`, y el ffmpeg
+    portátil de ASCV2 (imageio-ffmpeg) solo trae `ffmpeg`.
+  - Solución: ASCV2 escribe `runtime/bin/ffprobe`, un lanzador de `engine_scripts/ffprobe_lite.py`. Es un
+    ffprobe mínimo, solo con la biblioteca estándar, que responde en el formato JSON de ffprobe con
+    `streams` (tipo, códec, ancho, alto, `r_frame_rate`, `nb_frames` contados con `-c copy -f framecrc`) y
+    `format` (duración).
+  - Las rutas son relativas al disco, así que sigue funcionando si el disco se monta en otra ruta.
+  - Se prepara al instalar, al abrir ASCV2 y antes de cada vídeo. Un `ffprobe` real puesto ahí no se toca.
+  - Comprobado contra ffprobe 6.1 (H.264, NTSC 30000/1001, VP9, PNG y WAV) y con la propia
+    `probe_video_info` de ltx-2-mlx usando solo el ffmpeg portátil.
+  - El mensaje de error ahora explica qué hacer si vuelve a faltar.
+- **DINOv2-small visible en el Gestor de modelos** (`show_in_manager` en `models.json`). Antes lo ocultaba el
+  filtro de modelos auxiliares, así que «Comprobar la coherencia al terminar» lo pedía y no se podía descargar.
+  - En Fotograma a fotograma → Personajes hay un botón **Descargar DINOv2-small · 0,1 GB**, y la casilla se
+    activa sola al terminar la descarga.
+- Ayuda: *Personajes*, *Gestor de modelos* y *Solución de problemas* actualizadas con capturas. 134 pruebas
+  (nueva `test_v222.py`).
+
 ## 2.2.1 · Pestaña Avatares con carpeta fija y la interfaz siempre al día tras actualizar (2026-12-14)
 
 **Corrección: «tras actualizar veía crear personaje y al reabrir desapareció»**

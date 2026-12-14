@@ -2,7 +2,7 @@
 
 // 2.2.1: versión de esta interfaz. Si el servidor es de otra versión (el navegador guardó un app.js viejo
 // tras actualizar), se recarga una vez para coger la interfaz nueva.
-const APP_VERSION = "2.2.1";
+const APP_VERSION = "2.2.2";
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const view = $("#view");
@@ -999,7 +999,7 @@ async function drawCast(ss) {
       <div><label>Coherencia de los personajes</label>${seg("ident", cd.identity_modes, c.identidad, { ingredients: !(m.ingredients && ltx25) })}
         <p class="help">${m.ingredients && ltx25 ? "Hoja de referencia: une las fotos de todos los personajes en una lámina y el modelo la consulta durante todo el vídeo (IC-LoRA «Ingredients» de Lightricks). Es lo que mejor mantiene cara, pelo y ropa." : `Para la hoja de referencia instala LTX-2.5 q8 y la IC-LoRA «Ingredients» (1,3 GB) en el <a href="#/modelos">Gestor de modelos</a>. Sin ella, la identidad se mantiene con los dos fotogramas y la descripción del aspecto (mejor si los personajes ya están en los fotogramas).`}</p></div>
       <label class="check"><input type="checkbox" id="castcomp" ${c.integrar ? "checked" : ""} ${m.flux ? "" : "disabled"}> <span>Colocar a los personajes en los fotogramas con FLUX.2 <span class="faint">(si tus fotos no los incluyen)</span>${m.flux ? "" : ' · <button class="small" id="dlflux">Descargar FLUX.2 [klein] 4B · 16 GB</button>'}</span></label>
-      <label class="check"><input type="checkbox" id="castchk" ${c.comprobar ? "checked" : ""} ${m.dino ? "" : "disabled"}> <span>Comprobar la coherencia al terminar <span class="faint">(parecido con las referencias a lo largo del vídeo${m.dino ? "" : "; necesita DINOv2 del Gestor de modelos"})</span></span></label>
+      <label class="check"><input type="checkbox" id="castchk" ${c.comprobar ? "checked" : ""} ${m.dino ? "" : "disabled"}> <span>Comprobar la coherencia al terminar <span class="faint">(parecido con las referencias a lo largo del vídeo${m.dino ? "" : "; necesita DINOv2"})</span>${m.dino ? "" : ' · <button class="small" id="dldino">Descargar DINOv2-small · 0,1 GB</button>'}</span></label>
       <div class="row"><button id="planbtn">🗺 Ver el plan de la escena</button><span class="small faint">Tramos, tiempos y cómo interactúan, sin generar.</span></div>
       <div id="planout"></div></div>` : '<p class="small faint">Marca al menos un personaje «En la escena».</p>'}`}`;
   $("#cast-on").onchange = () => { c.on = $("#cast-on").checked; drawCast(ss); };
@@ -1028,6 +1028,17 @@ async function drawCast(ss) {
   $$("[data-ident]").forEach((b) => (b.onclick = () => { c.identidad = b.dataset.ident; drawCast(ss); }));
   $("#castcomp")?.addEventListener("change", (e) => (c.integrar = e.target.checked));
   $("#castchk")?.addEventListener("change", (e) => (c.comprobar = e.target.checked));
+  $("#dldino")?.addEventListener("click", (ev) => guard(async () => {
+    ev.preventDefault(); await api("/api/models/download", { method: "POST", json: { ids: ["eval-dinov2"] } });
+    toast("Descarga de DINOv2 iniciada (Gestor de modelos). Al terminar podrás marcar la casilla.", "ok"); ev.target.disabled = true;
+    const wait = async () => {  // al terminar la descarga, se activa la casilla sin recargar
+      if (!$("#castbox")) return;
+      const cd = await charsData(true).catch(() => null);
+      if (cd && cd.models.dino) { toast("DINOv2 instalado", "ok"); return drawCast(ss); }
+      pollers.set("dino", setTimeout(wait, 4000));
+    };
+    wait();
+  }, ev.target));
   $("#dlflux")?.addEventListener("click", (ev) => guard(async () => { ev.preventDefault(); await api("/api/models/download", { method: "POST", json: { ids: ["flux2-klein-4b"] } }); toast("Descarga de FLUX.2 iniciada (Gestor de modelos)", "ok"); ev.target.disabled = true; }, ev.target));
   $("#planbtn")?.addEventListener("click", (ev) => guard(async () => {
     if (!ss.upload || !ss.endUpload) throw new Error("Sube primero los dos fotogramas");
@@ -1247,7 +1258,8 @@ async function renderProjects() {
 // =====================================================================
 async function renderModels() {
   const [models, envs, tasks, pk, tok] = await Promise.all([api("/api/models"), api("/api/envs"), api("/api/tasks"), api("/api/packages"), api("/api/token")]);
-  const visible = models.filter((m) => !m.hidden_in_packages || m.installed || ["wan5b-q4-conv", "prompt-llm", "prompt-vlm"].includes(m.id));
+  // 2.2.2: «show_in_manager» (models.json) hace visibles modelos auxiliares que se instalan a mano (DINOv2)
+  const visible = models.filter((m) => !m.hidden_in_packages || m.installed || m.show_in_manager || ["wan5b-q4-conv", "prompt-llm", "prompt-vlm"].includes(m.id));
   view.innerHTML = `<h1>Gestor de modelos</h1>
     <div class="grid three" style="margin-bottom:18px">${Object.entries(pk).map(([id, p]) => `<div class="card flat stack">
       <div class="row between"><h3 style="margin:0">${esc(p.label)}</h3><b>${p.size_gb.toFixed(0)} GB</b></div><p class="small muted">${esc(p.purpose)}</p>

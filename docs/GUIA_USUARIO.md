@@ -174,7 +174,14 @@ Con el instalador (método clásico):
    instalador, en `logs/instalacion.log` (o en `$TMPDIR/ascv2-instalacion.log` si falló antes de
    encontrar la carpeta).
 
-## 8. Novedades de la 2.2.1
+## 8. Novedades de la 2.2.2
+
+- Corregido el error «El motor terminó con error (código 1)» al usar personajes con la **hoja de referencia**
+  (faltaba `ffprobe`; ASCV2 lo prepara solo).
+- **DINOv2-small** aparece en el Gestor de modelos, y también se descarga con un botón junto a
+  «Comprobar la coherencia al terminar».
+
+## 8 a. Novedades de la 2.2.1
 
 - Pestaña **Avatares** con carpeta fija común a todos los proyectos (sección 3 bis).
 - **Crear avatar** siempre visible en *Fotograma a fotograma*.

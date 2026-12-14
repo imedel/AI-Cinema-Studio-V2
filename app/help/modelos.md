@@ -29,6 +29,10 @@ Modelos para **personajes** (2.2, opcionales): **FLUX.2 [klein] 4B** (≈ 16 GB,
 
 Modelos de apoyo: **Qwen3-VL-4B** (mejora de texto mirando la foto, 3,1 GB), **Qwen3-4B** (mejora de texto sin ver la foto), **Qwen3-TTS Base / VoiceDesign** y **Whisper** (voces y subtítulos, ver [Voces](#/ayuda/voces)), tokenizador umT5 y Gemma 3 (codificadores de texto), DINOv2 y CLIP (métricas de evaluación).
 
+**DINOv2-small** (0,1 GB, Apache-2.0) aparece en la lista desde la 2.2.2 con su botón **Descargar**. Lo usa **Comprobar la coherencia al terminar** en [Personajes](#/ayuda/personajes) y la pestaña [Evaluación](#/ayuda/evaluacion). El entorno «eval» se prepara solo la primera vez que se usa.
+
+![DINOv2 en el Gestor de modelos](img/modelos-dinov2.webp)
+
 ## Tareas
 
 Las descargas, verificaciones y preparaciones en curso, con barra de progreso, mensaje y **Cancelar**.

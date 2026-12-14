@@ -41,6 +41,56 @@ def ensure_ffmpeg(log: Log = print) -> Path:
     return target
 
 
+_FFPROBE_MARK = "# ASCV2 ffprobe-lite"
+
+
+def _rel_or_abs(p: Path, base: Path) -> str:
+    """Ruta relativa a ``base`` si está en el mismo disco de ASCV2 (sobrevive a otro punto de montaje)."""
+    root = get_paths().root.absolute()
+    rp = p.absolute()
+    try:
+        rp.relative_to(root)
+    except ValueError:
+        return str(rp)
+    return '$D/' + os.path.relpath(rp, base)
+
+
+def ensure_ffprobe(log: Log = print) -> Path:
+    """2.2.2 · ``ffprobe`` para ltx-2-mlx (IC-LoRA, hoja de personajes): el ffmpeg portátil no lo trae.
+
+    En ``runtime/bin/ffprobe`` se escribe un lanzador que ejecuta ``engine_scripts/ffprobe_lite.py`` con
+    el Python de ASCV2 y el ffmpeg portátil. Un ``ffprobe`` real puesto ahí por el usuario no se toca.
+    """
+    import sys
+
+    paths = get_paths()
+    target = paths.runtime_bin / "ffprobe"
+    if target.exists() and not target.is_symlink():
+        try:
+            if _FFPROBE_MARK not in target.read_text(errors="ignore")[:400]:
+                return target  # ffprobe real del usuario
+        except OSError:
+            return target
+    paths.runtime_bin.mkdir(parents=True, exist_ok=True)
+    base = paths.runtime_bin.absolute()
+    py = _rel_or_abs(Path(sys.executable), base)
+    script = _rel_or_abs(paths.engine_scripts.absolute() / "ffprobe_lite.py", base)
+    body = (f"#!/bin/sh\n{_FFPROBE_MARK} (2.2.2): ffprobe mínimo con el ffmpeg portátil. Se regenera solo.\n"
+            'D=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
+            f'PY="{py}"\n'
+            '[ -x "$PY" ] || PY=$(command -v python3)\n'
+            f'exec "$PY" -I "{script}" --ffmpeg "$D/ffmpeg" "$@"\n')
+    if target.is_symlink():
+        target.unlink()
+    if not target.exists() or target.read_text() != body:
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(body)
+        tmp.chmod(0o755)
+        os.replace(tmp, target)
+        log(f"ffprobe disponible en {target}")
+    return target
+
+
 def envs_for_models(model_ids: list[str]) -> list[str]:
     out: list[str] = []
     for m in model_ids:
@@ -89,6 +139,7 @@ def convert_model(model_id: str, log: Log, cancel: threading.Event | None = None
 def prepare(model_ids: list[str], log: Log = print, cancel: threading.Event | None = None) -> dict:
     """Paso 5: entornos de cada motor + conversiones necesarias."""
     ensure_ffmpeg(log)
+    ensure_ffprobe(log)
     done = {"envs": [], "converted": []}
     for env_name in envs_for_models(model_ids):
         if cancel is not None and cancel.is_set():

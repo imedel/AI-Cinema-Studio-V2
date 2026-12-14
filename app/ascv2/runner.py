@@ -204,6 +204,13 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         if not envs.is_ready(engine.env):
             emit({"phase": "env", "message": f"Preparando el entorno {engine.env}…"})
             envs.sync(engine.env, log=lambda s: emit({"phase": "env", "log": s}))
+        try:  # 2.2.2: ltx-2-mlx necesita ffprobe (IC-LoRA); el ffmpeg portátil no lo trae
+            from ascv2 import setup_steps
+
+            setup_steps.ensure_ffmpeg(log=lambda _m: None)
+            setup_steps.ensure_ffprobe(log=lambda _m: None)
+        except Exception:  # noqa: BLE001 - si falla, el motor lo dirá con su propio error
+            pass
 
     seed = p.seed if p.seed is not None and p.seed >= 0 else random.randint(0, 2**31 - 1)
     job = _job_dir(p, engine_name, seed)
@@ -569,6 +576,9 @@ def _diagnose(tail: str) -> str:
         return "Faltan ficheros del modelo: verifica el modelo en el Gestor de modelos."
     if "401" in low or "403" in low or "gated" in low:
         return "El modelo exige aceptar la licencia y un token de Hugging Face."
+    if "ffprobe not found" in low or "ffmpeg not found" in low:
+        return ("Falta ffprobe/ffmpeg para el motor: cierra y vuelve a abrir ASCV2 (2.2.2 o posterior lo prepara "
+                "solo en runtime/bin) y repite.")
     if "modulenotfounderror" in low:
         return "El entorno del motor está incompleto: el gestor lo reparará al reintentar."
     return ""

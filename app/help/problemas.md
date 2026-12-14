@@ -62,6 +62,8 @@ Si algo falla, el mensaje en pantalla suele decir el motivo. Si no basta, los re
 | La voz de LTX en español suena rara | La voz generada por LTX funciona mejor en inglés | Usa **Voces guardadas** con una voz de la pestaña *Voces*. |
 | «Voces guardadas» pide asignar voz | Un personaje que habla no tiene voz en su ficha | Asigna una voz en la ficha (pestaña *Voces* para crearla) e instala Qwen3-TTS Base. |
 | Aparecen palabras en español dentro de un texto en inglés | Las acciones e interacción se copian tal cual | Escríbelas en el idioma del texto (inglés por defecto). |
+| «El motor terminó con error (código 1)» y en el registro `ffprobe not found on PATH` | El ffmpeg portátil de ASCV2 no incluía `ffprobe`, que LTX usa para leer la hoja de referencia (*Ingredients*). Fallaba en 2.2.0 y 2.2.1 | Actualiza a la **2.2.2**: crea `runtime/bin/ffprobe` sola al abrir ASCV2 y antes de cada vídeo. No hace falta Homebrew. Mientras tanto, elige *Fotogramas + descripción* en *Coherencia de los personajes*. |
+| «Comprobar la coherencia» desactivada: «necesita DINOv2» | DINOv2-small no está instalado (antes de la 2.2.2 no aparecía en el Gestor de modelos) | Pulsa **Descargar DINOv2-small · 0,1 GB** junto a la casilla, o descárgalo en el *Gestor de modelos*. |
 | Falta memoria con la hoja de referencia | LTX-2.5 + IC-LoRA pide más memoria | Activa *Ahorro de memoria*, usa *Borrador*, baja duración o resolución, o cambia a *Fotogramas + descripción*. |
 
 ## Proyectos y carpetas

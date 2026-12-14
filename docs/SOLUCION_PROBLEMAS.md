@@ -56,3 +56,10 @@ Registros: `ASCV2/logs/instalacion.log` (instalador), `ASCV2/logs/lanzador.log` 
 | «El disco … no está conectado» al elegir carpeta | Ruta `/Volumes/<disco>/…` con el disco sin montar | Conecta el disco antes de elegirla. |
 | Falta un avatar en un proyecto | Se creó con otra carpeta de avatares activa | Elige esa carpeta, o vuelve a la actual con *Copiar los avatares que ya tengo*. |
 
+## Personajes: errores corregidos en la 2.2.2
+
+| Síntoma | Causa | Qué hacer |
+|---|---|---|
+| «El motor terminó con error (código 1)» y `ffprobe not found on PATH` en `log.txt` | ltx-2-mlx lee la hoja de referencia con `ffprobe`, y el ffmpeg portátil no lo trae | Actualiza a la 2.2.2: crea `runtime/bin/ffprobe` solo. Mientras tanto, usa *Fotogramas + descripción*. |
+| «Comprobar la coherencia» pide DINOv2 y no está en el Gestor | Filtro de modelos auxiliares (antes de la 2.2.2) | 2.2.2: botón **Descargar DINOv2-small** junto a la casilla o en el Gestor de modelos. |
+

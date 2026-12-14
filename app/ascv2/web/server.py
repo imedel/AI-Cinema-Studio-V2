@@ -1736,6 +1736,7 @@ def serve(port: int | None = None, open_browser: bool = True) -> None:
         from .. import setup_steps
 
         setup_steps.ensure_ffmpeg(log=lambda _m: None)
+        setup_steps.ensure_ffprobe(log=lambda _m: None)  # 2.2.2: IC-LoRA de LTX
     except Exception as exc:  # noqa: BLE001 - no impide arrancar la interfaz
         print(f"Aviso: no se pudo preparar ffmpeg ({exc})")
     try:

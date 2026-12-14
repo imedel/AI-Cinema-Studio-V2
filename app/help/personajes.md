@@ -103,12 +103,14 @@ Mantener la misma cara, pelo y ropa durante todo el vídeo es lo más difícil. 
 
 1. **El nombre se sustituye por la descripción completa** en un texto global que se aplica a todo el vídeo, con la frase «cada personaje mantiene exactamente la misma cara, peinado, complexión y ropa durante todo el plano».
 2. **Fotogramas inicial y final** como anclas (los personajes deberían aparecer en ellos).
-3. **Hoja de referencia (IC-LoRA «Ingredients» de Lightricks)**: une las fotos de todos los personajes en una lámina sobre fondo negro (una columna por personaje: primer plano arriba, otras vistas abajo, sin texto) y el modelo la consulta durante todo el vídeo. Necesita **LTX-2.5 q8** y la IC-LoRA *Ingredients* (1,3 GB, requiere aceptar su licencia en Hugging Face).
+3. **Hoja de referencia (IC-LoRA «Ingredients» de Lightricks)**: une las fotos de todos los personajes en una lámina sobre fondo negro (una columna por personaje: primer plano arriba, otras vistas abajo, sin texto) y el modelo la consulta durante todo el vídeo. Necesita **LTX-2.5 q8** y la IC-LoRA *Ingredients* (1,3 GB, requiere aceptar su licencia en Hugging Face). Para leer la hoja, el motor usa `ffprobe`. ASCV2 lo prepara solo desde la 2.2.2 (antes fallaba con «ffprobe not found on PATH»).
 
 Opciones: **Automático** (usa la hoja de referencia si está instalada), **Hoja de referencia** u **Fotogramas + descripción** (cualquier LTX).
 
 - **Colocar a los personajes en los fotogramas con FLUX.2**: si tus fotos de inicio o fin no incluyen a los personajes, FLUX.2 [klein] los coloca en ellas según cuándo aparece cada uno.
-- **Comprobar la coherencia al terminar**: compara cada personaje con sus referencias a lo largo del vídeo (DINOv2, 2 muestras por segundo) y marca los momentos en que se parece menos. Es una **medida aproximada** que sirve para detectar cambios bruscos, no una prueba de identidad.
+- **Comprobar la coherencia al terminar**: compara cada personaje con sus referencias a lo largo del vídeo (DINOv2, 2 muestras por segundo) y marca los momentos en que se parece menos. Es una **medida aproximada** que sirve para detectar cambios bruscos, no una prueba de identidad. Necesita **DINOv2-small** (0,1 GB, Apache-2.0). Si no lo tienes, al lado de la casilla aparece **Descargar DINOv2-small · 0,1 GB**. Al terminar la descarga, la casilla se activa sola. También está en el [Gestor de modelos](#/ayuda/modelos). La primera comprobación prepara el entorno «eval» (1–2 min).
+
+  ![Descargar DINOv2 desde Personajes](img/personajes-dinov2.webp)
 
 ## 4 · El plan de la escena
 

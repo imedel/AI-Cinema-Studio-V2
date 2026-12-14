@@ -304,8 +304,8 @@ ok "$("$PY" --version) en el disco"
 
 say "Creando el entorno principal desde uv.lock"
 "$PY" -I "$ROOT/app/lanzador/preparar_entorno.py" sync core || die "No se pudo crear el entorno principal."
-"$ROOT/envs/core/bin/python" -c 'from ascv2.setup_steps import ensure_ffmpeg; ensure_ffmpeg(log=lambda m: None)' || warn "ffmpeg se preparará al abrir ASCV2"
-ok "Entorno principal listo · ffmpeg portátil en runtime/bin"
+"$ROOT/envs/core/bin/python" -c 'from ascv2.setup_steps import ensure_ffmpeg, ensure_ffprobe; ensure_ffmpeg(log=lambda m: None); ensure_ffprobe(log=lambda m: None)' || warn "ffmpeg se preparará al abrir ASCV2"
+ok "Entorno principal listo · ffmpeg y ffprobe portátiles en runtime/bin"
 
 # 6. Lanzador, Spotlight y Time Machine ---------------------------------------------------------------
 say "Creando el icono «ASCV2» y el lanzador «Abrir ASCV2»"

@@ -306,7 +306,7 @@
       "source_doc": "https://huggingface.co/mlx-community/Qwen3-VL-4B-Instruct-4bit"
     },
     "eval-dinov2": {
-      "label": "DINOv2-small (métrica de fidelidad, Etapa 5)",
+      "label": "DINOv2-small (coherencia de personajes y métrica de fidelidad)",
       "repo": "facebook/dinov2-small",
       "revision": "main",
       "include": [
@@ -320,6 +320,9 @@
       "engine": null,
       "gated": false,
       "hidden_in_packages": true,
+      "show_in_manager": true,
+      "optional": true,
+      "notes": "Red de visión autosupervisada (Oquab et al., 2023, arXiv:2304.07193). La usa «Comprobar la coherencia al terminar» de Fotograma a fotograma para medir cuánto se parece cada personaje a sus fotos de referencia a lo largo del vídeo, y la pestaña Evaluación como métrica de fidelidad. 0,1 GB; el entorno «eval» se prepara solo la primera vez.",
       "source_doc": "https://huggingface.co/facebook/dinov2-small"
     },
     "eval-clip": {

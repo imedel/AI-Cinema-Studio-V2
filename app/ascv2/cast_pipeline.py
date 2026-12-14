@@ -342,7 +342,8 @@ def check(job: Path, video: Path, block: dict, emit: Emit, fps: int = 24,
     from ascv2 import envs
 
     if not manifest.is_installed("eval-dinov2"):
-        return {"skipped": "Instala DINOv2 (Gestor de modelos → evaluación, 0,1 GB) para comprobar la coherencia."}
+        return {"skipped": "Instala DINOv2-small (Gestor de modelos o botón «Descargar DINOv2» en Personajes, 0,1 GB) "
+                           "para comprobar la coherencia."}
     paths = get_paths()
     if not envs.is_ready("eval"):
         emit({"phase": "check", "message": "Preparando el entorno de evaluación…"})

@@ -182,6 +182,19 @@ H.264 libx264 CRF 18 → `h264_videotoolbox`; HEVC libx265 CRF 20 `hvc1` → `he
   `Cache-Control: no-cache` (revalidación con ETag). `app.js` compara `APP_VERSION` con `/api/status →
   version` y recarga una vez por versión (guardia en `sessionStorage`).
 
+### 3.7 ffprobe portátil (2.2.2)
+
+- ltx-2-mlx (`ltx_core_mlx.utils.ffmpeg`) busca `ffmpeg` y `ffprobe` con `shutil.which`. El `PATH` de los
+  motores empieza por `runtime/bin` (`paths.environ`).
+  - `setup_steps.ensure_ffmpeg` enlaza ahí el ffmpeg estático de imageio-ffmpeg.
+  - `ensure_ffprobe` escribe un lanzador `sh` con la marca `# ASCV2 ffprobe-lite`. Ejecuta
+    `engine_scripts/ffprobe_lite.py` con el Python del entorno `core` y `-I` (solo biblioteca estándar).
+    Usa rutas `$D/…` relativas al lanzador cuando están en el disco de ASCV2.
+- `ffprobe_lite.py` lee la cabecera de `ffmpeg -i` y cuenta `nb_frames` con `-map 0:N -c copy -f framecrc`.
+  - Formatos de salida: JSON, `csv` y `default`.
+  - Opciones: `-select_streams`, `-show_entries` y `-count_frames`.
+- Se llama en el instalador, al arrancar el servidor y en `runner.generate` antes de cada motor real.
+
 ## 4. Trazabilidad (`video.json`)
 
 `ascv2_version`, `workflow` (`i2v` o `flf`), motor y preset; `model` (id, repo, **commit de los pesos**, cuantización); software
