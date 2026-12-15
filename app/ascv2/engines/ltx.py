@@ -16,6 +16,11 @@ Es la base de «Fotograma a fotograma» (Fase 2): vídeo del fotograma 1 al 2.
   cuantizados, fusionar la LoRA en los pesos int8 pierde casi toda su actualización (docs de
   ltx-2-mlx, «LoRA mode»).
   2.3: ``--single-stage`` o ``--stage-2-ic-lora`` según ``req.extra["ic_topology"]``.
+  2.3.1: en una pasada, la receta del flujo oficial de Lightricks para Ingredients
+  (``LTX-2.5_ICLoRA_Ingredients_Single_Stage_Distilled.json``: muestreador ``euler_ancestral_cfg_pp``
+  a CFG 1 con texto negativo) y el negativo que sugiere la ficha de la IC-LoRA, más términos contra
+  la hoja visible. ``req.extra["context_frames"]``: guías de un tramo anterior antes del fotograma 0
+  (vídeos largos por tramos, ``ascv2/longvideo.py``).
 * ``a2v``: ``a2v --distilled`` guiado por la pista de diálogo (sincronía labial) con los dos
   fotogramas como anclas; el vídeo final lleva esa misma pista.
 
@@ -25,6 +30,11 @@ En ``ic-lora`` y ``a2v`` el ancla final va con índice numérico (N − 1) en lu
 from __future__ import annotations
 
 from ascv2 import manifest
+
+# Ficha de la IC-LoRA Ingredients («Suggested negative prompt») + lo que no debe aparecer: la hoja.
+INGREDIENTS_NEGATIVE = ("worst quality, inconsistent motion, blurry, jittery, distorted, reference sheet, "
+                        "character turnaround sheet, collage, split screen, multiple panels, grid of images, "
+                        "picture-in-picture, black background panels")
 from ascv2.engines.base import Engine, GenRequest
 from ascv2.paths import get_paths
 
@@ -59,6 +69,9 @@ class LTXEngine(Engine):
 
     def _anchors(self, req: GenRequest) -> list[str]:
         cmd = ["--image", str(req.image), "0", "1.0"]
+        for path, idx, strength in req.extra.get("context_frames") or []:
+            # Guía fuera del clip (índice negativo = antes del fotograma 0): ltx-2-mlx ≥ 0.18 / upstream v1.6.2
+            cmd += ["--image", str(path), str(int(idx)), f"{float(strength):g}", "guide"]
         if req.end_image:
             cmd += ["--image", str(req.end_image), str(req.frames - 1), f"{self._end_strength(req):g}", "guide"]
         return cmd
@@ -78,8 +91,12 @@ class LTXEngine(Engine):
             # 2.3: cómo se refina con la hoja (cast_pipeline.TOPOLOGIES). Las dos opciones existen en
             # ltx-2-mlx ``ic-lora --help``: --single-stage (resolución completa, hoja en todos los pasos)
             # y --stage-2-ic-lora (el refinado conserva la IC-LoRA y la hoja, como upstream).
-            topo = {"single": ["--single-stage"], "stage2": ["--stage-2-ic-lora"]}.get(
-                req.extra.get("ic_topology") or "standard", [])
+            topology = req.extra.get("ic_topology") or "standard"
+            topo = {"single": ["--single-stage"], "stage2": ["--stage-2-ic-lora"]}.get(topology, [])
+            if topology == "single" and (req.extra.get("ic_sampler") or "cfgpp") == "cfgpp":
+                # ltx-2-mlx: euler_ancestral_cfg_pp exige --single-stage y admite --negative-prompt
+                topo += ["--sampler", "euler_ancestral_cfg_pp", "--negative-prompt",
+                         ", ".join(x for x in (INGREDIENTS_NEGATIVE, (req.negative_prompt or "").strip()) if x)]
             return [self.cli(), "ic-lora", "--prompt", req.prompt, "--model", str(req.model_dir),
                     "--lora", str(req.extra["ic_lora"]), "1.0",
                     "--video-conditioning", str(req.extra["sheet"]), "1.0", "--loop-still-references",

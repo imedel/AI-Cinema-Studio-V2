@@ -37,6 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--step-delay", type=float, default=0.15)
     ap.add_argument("--end-image", help="fundido hacia este fotograma (prueba de «Fotograma a fotograma»)")
     ap.add_argument("--audio", help="pista de audio a incrustar (prueba de personajes con voz)")
+    ap.add_argument("--sheet", help="2.3.1: hoja de referencia; con ASCV2_DEMO_LEAK_SEEDS simula que se ve en el vídeo")
     a = ap.parse_args(argv)
 
     rng = random.Random(a.seed)
@@ -67,6 +68,11 @@ def main(argv: list[str] | None = None) -> int:
            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
            "-threads", "1", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-map_metadata", "-1",
            "-movflags", "+faststart", a.output]
+    import os
+
+    leak = None
+    if a.sheet and str(a.seed) in (os.environ.get("ASCV2_DEMO_LEAK_SEEDS") or "").split(","):
+        leak = np.asarray(Image.open(a.sheet).convert("RGB").resize((a.width, a.height)), dtype=np.float32)
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
     n = max(a.frames, 1)
@@ -81,6 +87,8 @@ def main(argv: list[str] | None = None) -> int:
         frame = np.asarray(big.resize((a.width, a.height), Image.Resampling.BICUBIC, box=box), dtype=np.float32)
         if end is not None:
             frame = frame * (1 - e) + end * e
+        if leak is not None and 0.3 <= t <= 0.6:  # prueba del detector de la hoja (solo demo)
+            frame = leak
         proc.stdin.write(np.clip(frame + 0.5, 0, 255).astype(np.uint8).tobytes())
     proc.stdin.close()
     rc = proc.wait()

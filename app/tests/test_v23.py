@@ -57,7 +57,9 @@ def test_recomendaciones_sin_hoja_y_con_voces_guardadas():
     assert it["hoja"]["state"] == "unavailable" and it["hoja"]["action"] == "modelos"
     assert r["patch"]["mode"] == "two-stage" and r["patch"]["resolution"] == "final"
     assert r["patch"]["integrar"] is True and abs(r["patch"]["sec"] - 121 / 24) < 1e-9
-    assert "motor" not in it  # en Fotograma a fotograma el motor es siempre LTX
+    assert it["motor"]["state"] == "ok"  # 2.3.1: en Fotograma a fotograma también se elige motor
+    r = fidelity.recommend(workflow="flf", engine="wan14b", model_id=None, st=_st(frames=81), block={}, installed=ALL)
+    assert r["patch"]["engine"] == "ltx"  # los personajes necesitan LTX
     # Voces guardadas → a2v: la hoja no se aplica (aviso, sin forzar la identidad)
     r = fidelity.recommend(workflow="i2v", engine="ltx", model_id="ltx25-q8", st=_st(),
                            block={"cast": [], "voz": "guardada"}, installed=ALL)

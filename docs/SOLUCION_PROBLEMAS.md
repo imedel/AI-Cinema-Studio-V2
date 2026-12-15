@@ -67,6 +67,16 @@ Registros: `ASCV2/logs/instalacion.log` (instalador), `ASCV2/logs/lanzador.log` 
 | El vídeo dura 5 s aunque pedí menos | *Ingredients* necesita ≥ 121 fotogramas | Esperado. Para menos, *Fotogramas + descripción*. |
 | «Añadir a la imagen» desactivado | Falta FLUX.2 [klein] 4B o no hay imagen | Descárgalo (botón en el propio panel) y sube la imagen. |
 
+## Hoja visible, vídeos largos y motor de Fotograma a fotograma (2.3.1)
+
+| Síntoma | Causa | Qué hacer |
+|---|---|---|
+| Se ven las fotos de referencia (la hoja) dentro del vídeo | El modelo copia la hoja como un fotograma: más probable con *Dos etapas estándar* (antes por defecto en el servidor) y Euler sin negativo | 2.3.1: receta oficial por defecto y repetición automática. Si sigue: *Una pasada* + muestreador ★, otra semilla, menos movimiento de cámara. Envía `video.json` y `log.txt`. |
+| Cara mal en un plano general caminando | Pocas celdas latentes por cara (32×32 px cada una) | Plano medio o primer plano, 768×448, una pasada. |
+| Se nota la unión entre tramos (10–20 s) | Cada tramo se genera aparte | Acciones continuas, una frase por tramo, sin giros bruscos en los 5/10/15 s. Los tramos quedan como `tramo_k.mp4`. |
+| «Este motor no admite Fotograma a fotograma» | FastWan o Wan 5B | LTX-2.5 ★ o Wan2.2 A14B (experimental). |
+| Wan2.2 A14B no termina en mi imagen final | Wan2.2 A14B no se entrenó para el fotograma final | LTX-2.5, o fotos de la misma escena y transición sencilla. |
+
 ## Personajes: errores corregidos en la 2.2.2
 
 | Síntoma | Causa | Qué hacer |

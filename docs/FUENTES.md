@@ -152,3 +152,27 @@
     «Static-scene I2V recipe (preserve identity)» (los modos `generate` usan la imagen como inicio y derivan
     hacia el texto a partir de ~4 s) y «Multi-Anchor I2V» (`--two-stage` respeta las anclas con más
     fidelidad que `--distilled`).
+
+## Versión 2.3.1: hoja sin fugas, vídeos largos y motor en Fotograma a fotograma
+
+47. Lightricks, flujo oficial de ComfyUI `LTX-2.5_ICLoRA_Ingredients_Single_Stage_Distilled.json`
+    (https://github.com/Lightricks/ComfyUI-LTXVideo): transformer **destilado** + Ingredients a fuerza 1,
+    muestreador `euler_ancestral_cfg_pp`, CFG 1, 8 pasos destilados (`ManualSigmas`), la hoja repetida como
+    vídeo estático con `LTXAddVideoICLoRAGuide` (sin ser el primer fotograma) y `LTXVCropGuides` para quitar
+    los tokens de la guía. Ficha de *Ingredients*: texto negativo sugerido «worst quality, inconsistent motion,
+    blurry, jittery, distorted»; «other resolutions, much longer clips … are out of distribution».
+48. ltx-2-mlx (commit `fb838fb`), `docs/PIPELINES.md` e `ic-lora --help`: `--sampler
+    euler_ancestral_cfg_pp` (solo con `--single-stage`, dos pasadas por paso) y `--negative-prompt`;
+    `--loop-still-references` («adds reference tokens and can keep the sheet visible longer»); guías
+    `--image RUTA ÍNDICE FUERZA guide` con **índices negativos** (antes del fotograma 0); `--auto-duration`
+    de 1 a 20 s.
+49. Lewis, J. P. (1995). *Fast Normalized Cross-Correlation*. Vision Interface
+    (http://scribblethink.org/Work/nvisionInterface/nip.html): correlación cruzada normalizada, base del
+    detector de hoja visible (`ascv2/longvideo.py`).
+50. Wan-Video, referencia de Wan2.1 FLF2V `wan/first_last_frame2video.py`
+    (https://github.com/Wan-Video/Wan2.1): vídeo de condición `[inicio, ceros…, final]` y máscara
+    `msk[:, 1:-1] = 0`. ComfyUI `comfy_extras/nodes_wan.py`, nodo `WanFirstLastFrameToVideo`
+    (https://github.com/comfyanonymous/ComfyUI), y plantilla oficial *Wan 2.2 14B First-Last Frame to Video*
+    con los pesos I2V-A14B de alto y bajo ruido (https://docs.comfy.org/tutorials/video/wan/wan2_2). mlx-video
+    (commit `87db56a5`), `mlx_video/models/wan_2/generate.py`: vía I2V-A14B por concatenación de canales
+    (máscara de 4 canales + 16 latentes de la VAE de Wan2.1).

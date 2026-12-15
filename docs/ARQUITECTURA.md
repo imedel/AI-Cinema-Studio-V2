@@ -224,6 +224,29 @@ H.264 libx264 CRF 18 → `h264_videotoolbox`; HEVC libx265 CRF 20 `hvc1` → `he
 - **Personajes en el Estudio**: `_params_from_body` acepta `characters` en `i2v`. `api_generate` y
   `runner.generate` exigen la capacidad `characters` del motor (LTX y demo).
 
+### 3.9 Hoja sin fugas, tramos y Wan con fotograma final (2.3.1)
+
+- **Receta por defecto**: `cast_pipeline.DEFAULT_TOPOLOGY = "single"` (validate, plan, prepare, servidor y
+  asesor). Con `single` y `extra["ic_sampler"] == "cfgpp"`, `LTXEngine.command` añade
+  `--sampler euler_ancestral_cfg_pp --negative-prompt "<INGREDIENTS_NEGATIVE>, <negativo del usuario>"`.
+- **Detector** (`longvideo.check_sheet_leak`): decodifica a 96 px de ancho, reduce la hoja con BOX y calcula
+  por fotograma `max(ZNCC(luma), ZNCC(|∇luma|))`; `leak_report` busca rachas ≥ 3 sobre 0,6.
+  `runner._leak_guard` repite con `seed + 7919` y se queda el intento con menos fotogramas de hoja; si
+  `leak_retry` es falso, solo avisa.
+- **Tramos** (`runner._run_ic_chain`, `longvideo.chain_layout`, `cast_pipeline.chain_prompts`):
+  `n = ⌈(F − 1)/120⌉ ≤ 4`, total `1 + 120·n`. Cada tramo es un `GenRequest` de 121 fotogramas con la hoja,
+  `image` = último fotograma del anterior, `extra["context_frames"] = [[ctx, −8, 1.0]]` (→ `--image ctx -8 1
+  guide`), `end_image` solo en el último y semilla `seed + k`. `longvideo.concat` une con `filter_complex`
+  (`trim=start_frame=1` y `atrim` + `afade` de 10 ms en cada unión) y el codificador de `export`.
+  `memory_risk` se calcula con 121 fotogramas.
+- **Wan2.2 A14B FLF** (`engine_scripts/wan_flf.py`): antes de `runpy` sustituye
+  `mlx_video.models.wan_2.utils.load_vae_encoder` (el vídeo de condición `[1, 3, F, H, W]` recibe la imagen
+  final en el último fotograma) y `WanModel.__call__` (`y[3, −1] = 1`, conservando la identidad de las
+  entradas repetidas de CFG). `Wan14BEngine` lo usa cuando hay `end_image`. `models.json`: `wan14b` con
+  `end_frame`, `flf`, `flf_min_frames` 81 y `flf_experimental`.
+- **Interfaz**: `engineKey` usa `ss.flfEngine` en Fotograma a fotograma; opciones `muestreador` y
+  `reintentar` en el bloque de personajes; `sheetCheckHtml` en el resultado.
+
 ## 4. Trazabilidad (`video.json`)
 
 `ascv2_version`, `workflow` (`i2v` o `flf`), motor y preset; `model` (id, repo, **commit de los pesos**, cuantización); software

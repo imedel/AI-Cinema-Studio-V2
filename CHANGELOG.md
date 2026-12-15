@@ -1,5 +1,47 @@
 # Cambios
 
+## 2.3.1 · Hoja de referencia sin verse en el vídeo, personaje fiel hasta 20 s y motor a elegir en Fotograma a fotograma (2026-12-15)
+
+Motivo: en vídeos con personaje aparecían las fotos de la hoja de referencia dentro del vídeo y la cara se veía
+mal en un plano general caminando. Además se pedían vídeos de más de 5 s sin perder la identidad y poder elegir
+motor en Fotograma a fotograma. Fuentes en `docs/FUENTES.md` (47–50).
+
+- **La hoja de referencia ya no se cuela en el vídeo** (receta oficial por defecto):
+  - Topología por defecto **una pasada a resolución completa** (`ic-lora --single-stage`). Antes, si la
+    interfaz no la enviaba, el servidor usaba «estándar»: primera pasada a media resolución y refinado sin la
+    hoja, justo donde la IC-LoRA agarra peor y el modelo copia la hoja como si fuera un fotograma.
+  - Muestreador **`euler_ancestral_cfg_pp`** con texto negativo (el de la ficha de *Ingredients* + «reference
+    sheet, character turnaround sheet, collage, split screen, multiple panels…»), como el flujo oficial
+    `LTX-2.5_ICLoRA_Ingredients_Single_Stage_Distilled.json`. Opción *Muestreador* en Personajes (Euler más
+    rápido sigue disponible).
+  - **Detector de hoja visible** (`ascv2/longvideo.py`): correlación cruzada normalizada de cada fotograma
+    (96 px) con la hoja, en luminancia y en gradiente. Umbral 0,6 con ≥ 3 fotogramas seguidos. Comprobado con
+    fotos reales: escenas ≤ 0,18; hoja copiada/con ruido/desenfocada/mezclada al 30–50 % ≥ 0,86.
+  - Si la detecta, **repite una vez** con otra semilla (`semilla + 7919`) y se queda el intento con menos hoja.
+    El primero se guarda como `*_con_hoja.mp4`. Opción *Repetir si la hoja aparece* (activada).
+  - La ficha del resultado dice **Hoja en el vídeo** (y en qué tramo).
+- **Hasta 20 s con la hoja sin perder la identidad** (Estudio y Fotograma a fotograma):
+  - Más de 5 s se hace en **tramos de 121 fotogramas** (5/10/15/20 s → 1/2/3/4 tramos, 121/241/361/481
+    fotogramas), cada uno con la **hoja completa**: no se sale de lo entrenado.
+  - El tramo *k* empieza en el último fotograma del anterior y recibe como guía, en el **índice −8**, el
+    fotograma de 1/3 s antes (guías antes del fotograma 0, ltx-2-mlx `docs/PIPELINES.md`): el movimiento sigue.
+  - El fotograma final del usuario solo en el último tramo. El texto se reparte por frases; el diálogo, según
+    su instante; la entrada y salida de cada personaje, al primer o último tramo; el cierre «termina en el
+    fotograma final» solo en el último.
+  - Unión con ffmpeg quitando el fotograma repetido y con un fundido de audio de 10 ms en cada unión.
+  - Aviso en la duración con el número de tramos; traza `chain` y `characters.chain_plan` en `video.json`.
+- **Fotograma a fotograma: selector de motor**:
+  - **LTX-2.5 ★** (con sonido, personajes y hoja; 5–20 s).
+  - **Wan2.2 I2V-A14B · experimental** (`engine_scripts/wan_flf.py`): añade el último fotograma a la
+    condición del modelo como la referencia de Wan2.1 FLF2V y el nodo `WanFirstLastFrameToVideo` de la
+    plantilla oficial de ComfyUI *Wan 2.2 14B First-Last Frame to Video*. El último fotograma va en el vídeo
+    que codifica la VAE y su máscara en el canal 3 del último paso latente. 5 s a 16 fps, sin sonido ni
+    personajes.
+  - FastWan y Wan2.2 5B aparecen desactivados («no admite fotograma final»).
+- Asesor ★: también en Fotograma a fotograma (motor), duración por tramos, muestreador y repetición.
+- Ayuda *Personaje fiel*, *Fotograma a fotograma* y *Solución de problemas* actualizadas.
+- 158 pruebas (nueva `test_v231.py`).
+
 ## 2.3.0 · Personaje fiel: añadir un avatar a una imagen en el Estudio y opciones ★ recomendadas (2026-12-15)
 
 Objetivo: que el personaje sea **el mismo** durante todo el vídeo, sin caras deformadas ni otra persona, y que

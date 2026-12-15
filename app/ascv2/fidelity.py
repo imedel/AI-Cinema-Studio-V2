@@ -32,6 +32,9 @@ from ascv2 import characters as chars
 from ascv2 import manifest
 
 SOURCES = {
+    "ncc": {"label": "Lewis, J. P. (1995). Fast Normalized Cross-Correlation. Vision Interface (correlación cruzada "
+                     "normalizada: base del detector de hoja visible de ASCV2)",
+            "url": "http://scribblethink.org/Work/nvisionInterface/nip.html"},
     "ltxvideo": {"label": "HaCohen et al. (2024), LTX-Video: Realtime Video Latent Diffusion, arXiv:2501.00103 "
                           "(VAE con compresión espacial 32×32 y temporal ×8)",
                  "url": "https://arxiv.org/abs/2501.00103"},
@@ -103,7 +106,7 @@ def recommend(*, workflow: str, engine: str, model_id: str | None, st: dict, blo
     cast_ids = [c["id"] for c in block.get("cast") or []]
     voz = block.get("voz") or "ninguna"
     ident = block.get("identidad") or "auto"
-    topo = block.get("topologia") or "standard"
+    topo = block.get("topologia") or "single"
     flf = workflow == "flf"
     is_ltx = engine in ("ltx", "demo")
     model25 = bool(model_id and model_id.startswith("ltx25")) or (engine == "demo")
@@ -112,7 +115,7 @@ def recommend(*, workflow: str, engine: str, model_id: str | None, st: dict, blo
     items: list[dict] = []
 
     # 1) Motor y modelo
-    if not flf:
+    if True:  # 2.3.1: también en Fotograma a fotograma, donde ahora se puede elegir motor
         if is_ltx:
             items.append(_item("motor", "Motor LTX", "Es el motor que admite personajes: hoja de referencia, anclas y "
                                "descripción por tramos.", "ok", sources=["ltx2mlx"]))
@@ -163,11 +166,29 @@ def recommend(*, workflow: str, engine: str, model_id: str | None, st: dict, blo
                            "(704×448): ASCV2 no lo ha medido en 24 GB, por eso aparece el aviso de carga.",
                            "ok" if trained else "todo", sources=["ingredients"],
                            patch={} if trained else {"resolution": "personaje"}))
-        items.append(_item("duracion", "5 s (121 fotogramas)",
-                           "Ingredients se entrenó con clips de 121 fotogramas y su referencia necesita al menos 121; "
-                           "clips mucho más largos quedan fuera de lo entrenado.",
-                           "ok" if frames == 121 else "todo", sources=["ingredients"],
-                           patch={} if frames == 121 else {"sec": 121 / fps}))
+        chained = frames > 121
+        items.append(_item("duracion", "5 s recomendado; hasta 20 s por tramos de 5 s, cada uno con la hoja",
+                           "Ingredients se entrenó con clips de 121 fotogramas (5 s) y su ficha avisa de que los clips "
+                           "mucho más largos quedan fuera de lo entrenado. Por eso, de 5 a 20 s ASCV2 genera tramos de "
+                           "5 s encadenados: cada uno con la hoja completa, empezando en el último fotograma del "
+                           "anterior y con un fotograma de contexto para que el movimiento siga. Tarda unas n veces "
+                           "lo de un tramo y en las uniones puede notarse un leve cambio de luz o color.",
+                           "ok" if frames == 121 else "warn" if chained else "todo", sources=["ingredients", "ltx2mlx"],
+                           patch={} if frames >= 121 else {"sec": 121 / fps}))
+        samp = block.get("muestreador") or "cfgpp"
+        items.append(_item("muestreador", "Muestreador del flujo oficial (euler_ancestral_cfg_pp + texto negativo)",
+                           "Es el del flujo oficial de Lightricks para Ingredients: aplica el texto negativo («reference "
+                           "sheet, collage, split screen…») en cada paso, lo que ayuda a que la hoja no aparezca dentro "
+                           "del vídeo. Hace dos pasadas por paso (≈2× tiempo) y solo existe en una pasada.",
+                           "ok" if samp == "cfgpp" and topo == "single" else "todo", sources=["comfy", "ltx2mlx"],
+                           patch={} if samp == "cfgpp" and topo == "single" else {"muestreador": "cfgpp",
+                                                                                   "topologia": "single"}))
+        retry = block.get("reintentar", True)
+        items.append(_item("reintentar", "Repetir si la hoja aparece en el vídeo",
+                           "Al terminar, ASCV2 compara cada fotograma con la hoja; si la hoja se ve durante 3 o más "
+                           "fotogramas seguidos, repite una vez con otra semilla y se queda el intento con menos hoja.",
+                           "ok" if retry else "todo", sources=["ncc", "ingredients"],
+                           patch={} if retry else {"reintentar": True}, group="personaje"))
     else:
         items.append(_item("tamano", "Resolución Alta (Final, 704×448)",
                            "Más píxeles por cara: el VAE de LTX convierte cada 32×32 píxeles en una celda y el modo "
@@ -272,6 +293,7 @@ def recommend(*, workflow: str, engine: str, model_id: str | None, st: dict, blo
             patch.update(it["patch"])
     best = {"engine": "ltx", "identidad": "ingredients" if sheet_possible else None,
             "topologia": "single" if sheet_possible else None,
+            "muestreador": "cfgpp" if sheet_possible else None, "reintentar": True if sheet_possible else None,
             "resolution": "personaje" if sheet_possible else "final",
             "sec": round((121 if sheet_possible or flf else 97) / fps, 3),
             "mode": None if sheet_possible else ("two-stage" if inst["ltx25"] else None),

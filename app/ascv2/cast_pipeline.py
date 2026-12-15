@@ -58,6 +58,13 @@ TOPOLOGIES = {
     "stage2": "Dos etapas con la hoja también en el refinado",
     "standard": "Dos etapas estándar (más rápido)",
 }
+# 2.3.1 · Muestreador de la pasada única con la hoja: el del flujo oficial (``euler_ancestral_cfg_pp`` a CFG 1,
+# con texto negativo; ltx-2-mlx ``ic-lora --sampler``) o Euler determinista (la mitad de tiempo).
+SAMPLERS = {
+    "cfgpp": "Euler ancestral CFG++ con texto negativo (flujo oficial de Lightricks)",
+    "euler": "Euler (más rápido, sin texto negativo)",
+}
+DEFAULT_TOPOLOGY = "single"  # 2.3.1: la del flujo oficial; «standard» a media resolución dejaba ver la hoja
 COMPOSE_ORDER = ("frontal", "cuerpo", "tres_cuartos", "perfil", "expresion", "espalda")
 DIALOGUE_SR = 24000
 MAX_LINES = 12
@@ -139,14 +146,18 @@ def validate(block) -> dict | None:
 
         if not imagegen.available():
             raise CastError("Colocar personajes en los fotogramas necesita FLUX.2 [klein] 4B (Gestor de modelos)")
-    topo = block.get("topologia") or "standard"
+    topo = block.get("topologia") or DEFAULT_TOPOLOGY
     if topo not in TOPOLOGIES:
         raise CastError("Modo de refinado de la hoja desconocido")
+    sampler = block.get("muestreador") or "cfgpp"
+    if sampler not in SAMPLERS:
+        raise CastError("Muestreador de la hoja desconocido")
     return {"cast": clean_cast, "dialogo": clean_dlg,
             "interaccion": " ".join(str(block.get("interaccion") or "").split())[:500],
             "voz": voz, "identidad": ident, "integrar": bool(block.get("integrar")),
             "comprobar": bool(block.get("comprobar")),
             "topologia": topo, "vestuario": bool(block.get("vestuario", True)),
+            "muestreador": sampler, "reintentar": bool(block.get("reintentar", True)),
             "lang": block.get("lang") if block.get("lang") in ("en", "es") else "en"}
 
 
@@ -192,16 +203,53 @@ def ingredients_prompt(metas: list[dict], generated: str) -> str:
     return f"Reference sheet: {sheet_description(metas)}\n\nGenerated video: {generated.strip()}"
 
 
-def plan_for(block: dict, prompt: str, duration_s: float, frames: int, fps: int, model_id: str | None) -> dict:
+def plan_for(block: dict, prompt: str, duration_s: float, frames: int, fps: int, model_id: str | None,
+             final: bool = True) -> dict:
     metas = [chars.get(c["id"]) for c in block["cast"]]
     pipeline, why = choose_pipeline(block, model_id)
     pl = scene_plan.plan(metas, block["cast"], block["dialogo"], block["interaccion"], prompt, duration_s, frames,
-                         fps, block["lang"], block["voz"], relay=(pipeline == "generate"))
+                         fps, block["lang"], block["voz"], relay=(pipeline == "generate"), final=final)
     pl["pipeline"], pl["pipeline_why"] = pipeline, why
     if pipeline == "ic-lora":  # 2.3: el formato de texto con el que se entrenó Ingredients
         pl["global_prompt"] = ingredients_prompt(metas, pl["global_prompt"])
-        pl["ic_topology"] = block.get("topologia") or "standard"
+        pl["ic_topology"] = block.get("topologia") or DEFAULT_TOPOLOGY
     return pl
+
+
+def _segment_entrada(ent: str, k: int, n: int) -> str:
+    """Entrada de un personaje en el tramo k de n (vídeo largo): entra en el primero, sale en el último."""
+    if ent == "entra":
+        return "entra" if k == 0 else "ambos"
+    if ent == "final":
+        return "entra" if k == n - 1 else "fuera"
+    if ent == "sale":
+        return "sale" if k == n - 1 else "ambos"
+    return ent
+
+
+def chain_prompts(block: dict, prompt: str, pl: dict, n: int, fps: int, model_id: str | None) -> list[str]:
+    """2.3.1 · Texto de cada tramo de un vídeo largo con la hoja (``ascv2/longvideo.py``).
+
+    La descripción se reparte por frases (``longvideo.split_text``); cada frase de diálogo va al tramo en el
+    que empieza según el plan del vídeo entero; la entrada y salida de cada personaje, al primer o último
+    tramo. Cada tramo lleva el formato de dos partes de Ingredients y la descripción completa del reparto."""
+    from ascv2 import longvideo
+
+    texts = longvideo.split_text(prompt, n)
+    win = (pl.get("duration_s") or n * longvideo.SEG_FRAMES / fps) / n
+    seg_of = {}
+    for d in pl.get("dialogue") or []:
+        seg_of[(d.get("id"), d.get("text"))] = min(n - 1, int((d.get("start_s") or 0.0) // win)) if win > 0 else 0
+    out = []
+    for k in range(n):
+        sub = {**block,
+               "cast": [{**c, "entrada": _segment_entrada(c.get("entrada") or "ambos", k, n)} for c in block["cast"]],
+               "dialogo": [ln for ln in block.get("dialogo") or []
+                           if seg_of.get((ln.get("id"), " ".join((ln.get("texto") or "").split())), 0) == k]}
+        seg = plan_for(sub, texts[k], longvideo.SEG_FRAMES / fps, longvideo.SEG_FRAMES, fps, model_id,
+                       final=(k == n - 1))
+        out.append(seg["global_prompt"])
+    return out
 
 
 # --- pista de diálogo (voces guardadas) ----------------------------------------------------------------
@@ -429,8 +477,8 @@ def prepare(job: Path, block: dict, *, prompt: str, st: dict, prepared: Path, en
     trace: dict = {"request": block}
     fps = st["fps"]
     frames = st["frames"]
-    if engine_name == "demo":  # motor de prueba: sin IC-LoRA ni a2v reales
-        model_id = model_id or "demo"
+    if engine_name == "demo":  # motor de prueba: sin IC-LoRA ni a2v reales (se comporta como LTX-2.5)
+        model_id = model_id or "ltx25-demo"
     composed = {}
     if block["integrar"]:
         srcs = sources or {"inicio": prepared, "final": end_prepared}
@@ -443,10 +491,18 @@ def prepare(job: Path, block: dict, *, prompt: str, st: dict, prepared: Path, en
         trace["composed"] = {k: v.name for k, v in composed.items()}
         trace["composed_hq"] = {k: v.name for k, v in composed_hq.items()}
     emit({"phase": "plan", "message": "Planificando la escena con los personajes…"})
+    len_chain = 1
     if choose_pipeline(block, model_id)[0] == "ic-lora" and frames < INGREDIENTS_MIN_FRAMES:
         new = min(max_frames, INGREDIENTS_MIN_FRAMES)
         emit({"phase": "plan", "log": f"La hoja de referencia (Ingredients) necesita al menos {INGREDIENTS_MIN_FRAMES} "
                                       f"fotogramas: el vídeo se alarga a {new / fps:.1f} s."})
+        frames = new
+    elif choose_pipeline(block, model_id)[0] == "ic-lora" and frames > INGREDIENTS_MIN_FRAMES:
+        from ascv2 import longvideo
+
+        len_chain, new = longvideo.chain_layout(frames)
+        emit({"phase": "plan", "log": f"Más de 5 s con la hoja de referencia: se hará en {len_chain} tramos de 5 s, "
+                                      f"cada uno con la hoja (identidad), y se unirán ({new / fps:.1f} s)."})
         frames = new
     pl = plan_for(block, prompt, frames / fps, frames, fps, model_id)
     extra: dict = {"pipeline": pl["pipeline"]}
@@ -476,7 +532,12 @@ def prepare(job: Path, block: dict, *, prompt: str, st: dict, prepared: Path, en
         extra["sheet"] = str(job / sheet["file"])
         extra["ic_lora"] = str(manifest.model_path(INGREDIENTS_ID) / manifest.model(INGREDIENTS_ID)["file"]) \
             if engine_name != "demo" else "demo"
-        extra["ic_topology"] = block.get("topologia") or "standard"
+        extra["ic_topology"] = block.get("topologia") or DEFAULT_TOPOLOGY
+        extra["ic_sampler"] = block.get("muestreador") or "cfgpp"
+        extra["leak_retry"] = bool(block.get("reintentar", True))
+        if frames > INGREDIENTS_MIN_FRAMES:  # 2.3.1: vídeo largo → tramos de 5 s con la hoja en cada uno
+            extra["chain_prompts"] = chain_prompts(block, prompt, pl, len_chain, fps, model_id)
+            trace["chain_plan"] = {"segments": len_chain, "frames": frames, "prompts": extra["chain_prompts"]}
         trace["sheet"] = sheet
         trace["ic_topology"] = extra["ic_topology"]
     for w in pl["warnings"]:

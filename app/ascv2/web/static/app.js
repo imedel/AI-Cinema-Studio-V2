@@ -2,7 +2,7 @@
 
 // 2.2.1: versión de esta interfaz. Si el servidor es de otra versión (el navegador guardó un app.js viejo
 // tras actualizar), se recarga una vez para coger la interfaz nueva.
-const APP_VERSION = "2.3.0";
+const APP_VERSION = "2.3.1";
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const view = $("#view");
@@ -406,7 +406,26 @@ const LTX_MODES = [
   ["two-stages-hq", "Dos etapas HQ", "La máxima calidad de LTX. Muy lento y con más memoria."],
 ];
 
-function engineKey(ss) { return ss.flf ? "ltx" : (ss.engine || S.status.config.defaults[ss.preset]); }
+function engineKey(ss) { return ss.flf ? (ss.flfEngine || "ltx") : (ss.engine || S.status.config.defaults[ss.preset]); }
+
+// 2.3.1 · Motores de «Fotograma a fotograma»: los que admiten fotograma final («flf»).
+const FLF_ENGINE_NOTES = {
+  ltx: "Recomendado: con sonido, personajes y hoja de referencia; de 5 a 20 s.",
+  wan14b: "Experimental: sin sonido ni personajes, 16 fps y 5 s. Wan2.2 A14B no se entrenó para el fotograma final (la plantilla oficial de ComfyUI lo usa así); el final puede no coincidir del todo.",
+  demo: "Solo para probar la app (sin IA).",
+};
+function flfEngineHtml(ss) {
+  const st = S.status; const cur = ss.flfEngine || "ltx";
+  const opts = Object.entries(st.engines).map(([k, e]) => {
+    const can = (e.capabilities || []).includes("flf");
+    const ok = can && e.available && e.enabled !== false;
+    const why = !can ? " — no admite fotograma final" : !e.available ? " — no instalado (Gestor de modelos)" : "";
+    const star = k === "ltx" ? " ★ recomendado" : k === "wan14b" && !/experimental/i.test(e.label) ? " · experimental" : "";
+    return `<option value="${k}" ${cur === k ? "selected" : ""} ${ok ? "" : "disabled"}>${esc(e.label)}${e.model && ok ? " · " + esc(e.model) : ""}${star}${why}</option>`;
+  }).join("");
+  return `<div><label for="flfengine">Motor de vídeo</label><select id="flfengine">${opts}</select>
+    <p class="help">${esc(FLF_ENGINE_NOTES[cur] || "")}</p></div>`;
+}
 
 // Bloque «Formato y duración» + opciones avanzadas, común al Estudio y a Fotograma a fotograma.
 function settingsHtml(ss, cat) {
@@ -438,7 +457,8 @@ function settingsHtml(ss, cat) {
     <div><label for="dur">Duración: <b id="durval">${fmtNum(frames / lim.fps)} s</b> <span class="faint">(${frames} fotogramas a ${lim.fps} fps)</span></label>
       <input type="range" id="dur" min="0" max="${nvals}" step="1" value="${idx}">
       <div class="row between small faint"><span>${fmtNum(lim.min_seconds)} s</span><span id="durrec"></span><span>máximo del modelo: ${fmtNum(lim.max_seconds)} s</span></div>
-      <p class="small muted" style="margin:4px 0 0">${ss.flf ? "Mínimo 5 s para que la transición entre los dos fotogramas sea natural." : "Desde 3 s."} ${esc(ctr.limits_source || "")}</p>
+      <p class="small muted" style="margin:4px 0 0">${ss.flf ? (lim.min_frames === lim.max_frames ? `Este motor hace siempre ${fmtNum(lim.max_seconds)} s.` : "Mínimo 5 s para que la transición entre los dos fotogramas sea natural.") : "Desde 3 s."} ${esc(ctr.limits_source || "")}</p>
+      ${castActive(ss) && ["ltx", "demo"].includes(ek) && ss.cast.identidad !== "anclas" && ss.cast.voz !== "guardada" && frames > 121 && (S.chars?.models?.ingredients) ? `<div class="note small" style="margin-top:6px"><b>Más de 5 s con la hoja de referencia:</b> se generará en <b>${Math.min(4, Math.ceil((frames - 1) / 120))} tramos de 5 s</b> encadenados, cada uno con la hoja (así no se pierde la identidad), y se unirán (${fmtNum((1 + 120 * Math.min(4, Math.ceil((frames - 1) / 120))) / lim.fps)} s). Tarda unas ${Math.min(4, Math.ceil((frames - 1) / 120))} veces lo de un tramo; en las uniones puede notarse un leve cambio de luz.</div>` : ""}
       <div id="risk"></div></div>
     <div><label>Formatos de salida <span class="faint">(el MP4 original siempre se guarda)</span></label>
       <div class="exports">${cat.exports.map((x) => `<label class="check exp ${x.available ? "" : "off"}"><input type="checkbox" data-export="${esc(x.id)}" ${exportsSel.has(x.id) ? "checked" : ""} ${x.available ? "" : "disabled"}>
@@ -516,7 +536,7 @@ function settingsBody(ss) {
   const ek = engineKey(ss); const e = S.status.engines[ek] || {}; const ctr = e.controls || {};
   const lim = ss.flf ? ctr.frames_flf : ctr.frames;
   const body = {
-    upload: ss.upload, prompt: ss.prompt || "", preset: ss.preset, engine: ss.flf ? "ltx" : ss.engine,
+    upload: ss.upload, prompt: ss.prompt || "", preset: ss.preset, engine: ss.flf ? (ss.flfEngine || "ltx") : ss.engine,
     aspect: ss.aspect || "auto", resolution: ss.resolution || null, fit_mode: ss.fit || "auto",
     frames: lim && e.presets ? framesFor(ss, e, lim) : null, exports: ss.exports || S.status.config.default_exports || [],
     // -1 = aleatoria explícita (null dejaría que la política global «semilla fija» la sustituyera)
@@ -525,7 +545,7 @@ function settingsBody(ss) {
     mode: ek === "ltx" ? ss.mode || null : null, low_ram: ek === "ltx" ? ss.lowRam !== false : null,
     enhance: !!(ss.enhance ?? S.status.config.prompt_enhance), enhance_lang: enhLang(ss),
   };
-  if (ss.flf) Object.assign(body, { workflow: "flf", end_upload: ss.endUpload, end_strength: ss.endStrength || 1.0 });
+  if (ss.flf) Object.assign(body, { workflow: "flf", end_upload: ss.endUpload, end_strength: ek === "ltx" ? ss.endStrength || 1.0 : 1.0 });
   if (castActive(ss)) body.characters = castBody(ss);
   if (ss.saveTo) body.save_to = ss.saveTo;
   if (!ss.flf && ss.audio && ss.audio.on) {
@@ -775,15 +795,16 @@ async function renderStudio() {
 // ---------- Fase 2: Fotograma a fotograma ----------
 async function renderFlf() {
   const st = S.status; const ss = S.flf;
-  const e = st.engines.ltx; const ready = e && e.available && e.enabled !== false;
+  const ek = ss.flfEngine || "ltx";
+  const e = st.engines[ek]; const ready = e && e.available && e.enabled !== false && (e.capabilities || []).includes("flf");
   if (ss.aspect == null) ss.aspect = "auto";
   const cat = await formatsCatalog();
   const drop = (id, url, title, hint) => `<div><label>${title}</label><div class="drop" id="${id}" tabindex="0" role="button" aria-label="${esc(title)}">${url ? `<img src="${esc(url)}" alt="${esc(title)}">` : `<div><div class="big-ico">🖼️</div><b>${hint}</b><div class="small muted">arrastra o haz clic</div></div>`}</div><input type="file" id="${id}-f" accept="image/*" hidden></div>`;
   view.innerHTML = `<div class="grid two">
     <section class="card stack">
       <h1 style="margin-bottom:4px">Fotograma a fotograma</h1>
-      <p class="muted" style="margin-top:0">Sube la imagen con la que empieza el vídeo y la imagen con la que termina, describe qué pasa entre medias y ASCV2 crea el vídeo que va de una a otra (motor LTX, de 5 a 20 s).</p>
-      ${ready ? "" : `<div class="note warn"><b>Necesitas el motor LTX.</b> Es el que sabe ir de un fotograma inicial a uno final. Elige una opción (se descarga una vez y queda en tu disco):
+      <p class="muted" style="margin-top:0">Sube la imagen con la que empieza el vídeo y la imagen con la que termina, describe qué pasa entre medias y ASCV2 crea el vídeo que va de una a otra (LTX-2.5: de 5 a 20 s, con sonido y personajes; Wan2.2 A14B: 5 s, experimental).</p>
+      ${ready || ek !== "ltx" ? "" : `<div class="note warn"><b>Necesitas el motor LTX.</b> Es el que sabe ir de un fotograma inicial a uno final. Elige una opción (se descarga una vez y queda en tu disco):
         <div class="row" style="margin-top:8px"><button class="primary" id="dl-ltx23">LTX-2.3 int4 · ≈29 GB · sin cuenta</button>
         <button id="dl-ltx25">LTX-2.5 q8 · ≈75 GB · requiere cuenta de Hugging Face</button></div>
         <p class="small" style="margin:8px 0 0">LTX-2.5 necesita aceptar su licencia en Hugging Face y guardar tu token en el <a href="#/modelos">Gestor de modelos</a>. Cuando termine la descarga, vuelve a esta pestaña.</p></div>`}
@@ -794,13 +815,16 @@ async function renderFlf() {
       ${promptHtml(ss, FLF_CHIPS, 2)}
       <div id="castbox" class="stack"></div>
       <div id="recbox"></div>
-      <h2>3 · Calidad y fidelidad</h2>
+      <h2>3 · Motor, calidad y fidelidad</h2>
+      ${flfEngineHtml(ss)}
+      ${ek !== "ltx" && castActive(ss) ? `<div class="note warn small">Los personajes necesitan LTX-2.5: con este motor no se usarán. Cambia a LTX o desmarca «Usar personajes».</div>` : ""}
+      ${ready || ek === "ltx" ? "" : `<div class="note warn small">Este motor no está instalado: descárgalo en el <a href="#/modelos">Gestor de modelos</a>.</div>`}
       <div class="row"><div class="seg" role="radiogroup">
         <button data-preset="draft" class="${ss.preset === "draft" ? "on" : ""}">⚡ Borrador</button>
         <button data-preset="final" class="${ss.preset === "final" ? "on" : ""}">🎬 Final</button></div></div>
-      <div><label>¿Cuánto debe parecerse el último fotograma a tu imagen final?</label>
+      ${ek !== "ltx" ? "" : `<div><label>¿Cuánto debe parecerse el último fotograma a tu imagen final?</label>
         <div class="seg"><button data-str="1" class="${(ss.endStrength || 1) === 1 ? "on" : ""}">Alta (1,0)</button><button data-str="0.7" class="${ss.endStrength === 0.7 ? "on" : ""}">Media (0,7)</button></div>
-        <p class="help">Alta: termina lo más cerca posible de tu imagen final (recomendado). Media: deja al modelo más libertad para que el movimiento sea natural (es el valor que usa Lightricks para inicio/final); el final se parecerá, pero no será idéntico.</p></div>
+        <p class="help">Alta: termina lo más cerca posible de tu imagen final (recomendado). Media: deja al modelo más libertad para que el movimiento sea natural (es el valor que usa Lightricks para inicio/final); el final se parecerá, pero no será idéntico.</p></div>`}
       ${ready ? settingsHtml(ss, cat) : ""}
       <button class="big primary" id="go" ${ready ? "" : "disabled"}>🎬 Crear vídeo entre los dos fotogramas</button>
     </section>
@@ -814,6 +838,7 @@ async function renderFlf() {
   wirePrompt(ss);
   $$("[data-preset]").forEach((b) => (b.onclick = () => { ss.preset = b.dataset.preset; ss.resolution = null; ss.steps = null; renderFlf(); }));
   $$("[data-str]").forEach((b) => (b.onclick = () => { ss.endStrength = +b.dataset.str; $$("[data-str]").forEach((x) => x.classList.toggle("on", x === b)); }));
+  $("#flfengine").onchange = () => { ss.flfEngine = $("#flfengine").value; ss.steps = null; ss.guide = null; ss.mode = ""; ss.sec = null; ss.resolution = null; renderFlf(); };
   if (ready) wireSettings(ss, renderFlf);
   drawCast(ss);
   $("#go").onclick = (ev) => guard(async () => {
@@ -963,7 +988,8 @@ function castBody(ss) {
   return { cast: c.items.map((x) => ({ id: x.id, entrada: ss.flf ? x.entrada || "ambos" : "ambos", accion: x.accion || "" })),
     dialogo: c.dialogo.filter((d) => ids.has(d.id) && (d.texto || "").trim()), interaccion: c.interaccion || "",
     voz: c.voz, identidad: c.identidad, integrar: !!c.integrar && !(ss.compose && ss.compose.used), comprobar: !!c.comprobar,
-    topologia: c.topologia || "single", vestuario: c.vestuario !== false, lang: enhLang(ss) };
+    topologia: c.topologia || "single", vestuario: c.vestuario !== false, lang: enhLang(ss),
+    muestreador: c.muestreador || "cfgpp", reintentar: c.reintentar !== false };
 }
 function charThumb(ch, size = 56) {
   const r = (ch.refs || []).find((x) => x.view === "frontal") || (ch.refs || [])[0];
@@ -1017,7 +1043,10 @@ async function drawCast(ss) {
         <p class="help">${c.voz === "guardada" ? "Cada frase se dice con la voz asignada en la ficha del personaje (pestaña Voces). El vídeo se genera guiado por ese audio, así la boca se mueve sincronizada. Con varios personajes, el modelo no garantiza que mueva solo la boca correcta: funciona mejor con quien habla de cara a cámara." : c.voz === "ltx" ? "LTX genera la voz y la boca a la vez a partir de la frase entre comillas (sincronía nativa). Suena mejor en inglés; para una voz fiel en español usa «Voces guardadas»." : "Sin audio de diálogo: solo gestos."}</p></div>
       <div><label>Coherencia de los personajes</label>${seg("ident", cd.identity_modes, c.identidad, { ingredients: !sheetOk })}
         ${sheetOk && c.identidad !== "anclas" && c.voz !== "guardada" ? `<label class="small" style="margin-top:8px">Refinado con la hoja</label>${seg("topo", cd.topologies || {}, c.topologia || "single")}
-        <p class="help">${(c.topologia || "single") === "single" ? "Una pasada a resolución completa con la hoja en todos los pasos: la topología del flujo oficial de Lightricks para Ingredients. Tarda en torno al doble." : c.topologia === "stage2" ? "Dos etapas, y el refinado final también consulta la hoja (como el código de referencia de Lightricks). Algo más de memoria." : "Dos etapas; el refinado final no ve la hoja. Lo más rápido, pero la cara puede cambiar en el último paso."}</p>` : ""}
+        <p class="help">${(c.topologia || "single") === "single" ? "Una pasada a resolución completa con la hoja en todos los pasos: la topología del flujo oficial de Lightricks para Ingredients. Tarda en torno al doble." : c.topologia === "stage2" ? "Dos etapas, y el refinado final también consulta la hoja (como el código de referencia de Lightricks). Algo más de memoria." : "Dos etapas; el refinado final no ve la hoja. Lo más rápido, pero la cara puede cambiar en el último paso y es más fácil que la hoja aparezca dentro del vídeo."}</p>
+        ${(c.topologia || "single") === "single" ? `<label class="small" style="margin-top:8px">Muestreador</label>${seg("samp", cd.samplers || {}, c.muestreador || "cfgpp")}
+        <p class="help">${(c.muestreador || "cfgpp") === "cfgpp" ? "El del flujo oficial: aplica en cada paso un texto negativo («reference sheet, collage, split screen…») que ayuda a que la hoja no aparezca dentro del vídeo. Hace dos pasadas por paso (≈2× tiempo)." : "Más rápido, sin texto negativo: es más fácil que la hoja se vea en el vídeo."}</p>` : ""}
+        <label class="check" style="margin-top:6px"><input type="checkbox" id="castretry" ${c.reintentar !== false ? "checked" : ""}> <span>Si la hoja aparece dentro del vídeo, repetir una vez con otra semilla <span class="faint">(se compara cada fotograma con la hoja; se queda el intento con menos hoja)</span></span></label>` : ""}
         <p class="help">${m.ingredients && ltx25 ? "Hoja de referencia: une las fotos de todos los personajes en una lámina y el modelo la consulta durante todo el vídeo (IC-LoRA «Ingredients» de Lightricks). Es lo que mejor mantiene cara, pelo y ropa." : `Para la hoja de referencia instala LTX-2.5 q8 y la IC-LoRA «Ingredients» (1,3 GB) en el <a href="#/modelos">Gestor de modelos</a>. Sin ella, la identidad se mantiene con los dos fotogramas y la descripción del aspecto (mejor si los personajes ya están en los fotogramas).`}</p></div>
       ${ss.flf ? `<label class="check"><input type="checkbox" id="castcomp" ${c.integrar ? "checked" : ""} ${m.flux ? "" : "disabled"}> <span>Colocar a los personajes en los fotogramas con FLUX.2 <span class="faint">(si tus fotos no los incluyen; se compone a ≈1 megapíxel con 3 vistas de cada uno)</span>${m.flux ? "" : ' · <button class="small" id="dlflux">Descargar FLUX.2 [klein] 4B · 16 GB</button>'}</span></label>
       ${c.integrar ? `<label class="check" style="margin-left:26px"><input type="checkbox" id="castvest" ${c.vestuario !== false ? "checked" : ""}> <span>Vestuario fijo: el fotograma final se compone mirando también el inicial, para que no cambien la ropa ni el peinado</span></label>` : ""}`
@@ -1053,6 +1082,8 @@ async function drawCast(ss) {
   $("#castcomp")?.addEventListener("change", (e) => { c.integrar = e.target.checked; drawCast(ss); });
   $("#castvest")?.addEventListener("change", (e) => { c.vestuario = e.target.checked; drawRecs(ss); });
   $$("[data-topo]").forEach((b) => (b.onclick = () => { c.topologia = b.dataset.topo; drawCast(ss); }));
+  $$("[data-samp]").forEach((b) => (b.onclick = () => { c.muestreador = b.dataset.samp; drawCast(ss); }));
+  $("#castretry")?.addEventListener("change", (e) => { c.reintentar = e.target.checked; drawRecs(ss); });
   if (!ss.flf) drawCompose(ss, m);
   $("#castchk")?.addEventListener("change", (e) => { c.comprobar = e.target.checked; drawRecs(ss); });
   $("#dldino")?.addEventListener("click", (ev) => guard(async () => {
@@ -1150,11 +1181,11 @@ function drawRecs(ss) {
 function applyRecs(ss, patch) {
   const c = ss.cast;
   for (const [k, v] of Object.entries(patch)) {
-    if (k === "engine") ss.engine = v;
+    if (k === "engine") { if (ss.flf) ss.flfEngine = v; else ss.engine = v; }
     else if (k === "mode") { ss.mode = v; ss.steps = null; }
     else if (k === "resolution") ss.resolution = v;
     else if (k === "sec") ss.sec = v;
-    else if (["identidad", "topologia", "integrar", "comprobar", "vestuario"].includes(k)) c[k] = v;
+    else if (["identidad", "topologia", "integrar", "comprobar", "vestuario", "muestreador", "reintentar"].includes(k)) c[k] = v;
   }
   if (patch.mode || patch.resolution || patch.sec) ss.advOpen = true;
   toast("Recomendaciones aplicadas: revisa los ★ y cambia lo que quieras", "ok");
@@ -1167,11 +1198,11 @@ function markStars(ss) {
   const tag = " ★ recomendado con personaje";
   const opt = (sel, want) => $$(`${sel} option`).forEach((o) => { const base = o.dataset.base || o.textContent; o.dataset.base = base; o.textContent = base + (want != null && o.value === want ? tag : ""); });
   opt("#res", b.resolution); opt("#ltxmode", b.mode === undefined ? (b.resolution === "personaje" ? null : "") : b.mode);
-  if (!ss.flf) opt("#engine", b.engine);
+  if (!ss.flf) opt("#engine", b.engine); else opt("#flfengine", b.engine);
   const dr = $("#durrec"); if (dr) dr.innerHTML = b.sec ? `<span class="rec">★ ${fmtNum(b.sec)} s recomendado con personaje</span>` : "";
   const star = (sel, want) => $$(sel).forEach((el) => { el.querySelector(".rec")?.remove(); const key = Object.values(el.dataset)[0]; if (want != null && String(key) === String(want)) el.insertAdjacentHTML("beforeend", ' <span class="rec">★</span>'); });
-  star("[data-ident]", b.identidad); star("[data-topo]", b.topologia);
-  for (const [id, k] of [["#castcomp", "integrar"], ["#castvest", "vestuario"], ["#castchk", "comprobar"]]) {
+  star("[data-ident]", b.identidad); star("[data-topo]", b.topologia); star("[data-samp]", b.muestreador);
+  for (const [id, k] of [["#castcomp", "integrar"], ["#castvest", "vestuario"], ["#castchk", "comprobar"], ["#castretry", "reintentar"]]) {
     const el = $(id); if (!el) continue; const lab = el.closest("label"); lab.querySelector(".rec")?.remove();
     if (b[k]) lab.insertAdjacentHTML("beforeend", ' <span class="rec">★</span>');
   }
@@ -1190,10 +1221,29 @@ function drawPlan(ss, r) {
   $("#usedur")?.addEventListener("click", () => { ss.sec = pl.suggested_duration_s; (ss.flf ? renderFlf : renderStudio)(); toast(`Duración: ${pl.suggested_duration_s} s`, "ok"); });
 }
 
+// 2.3.1 · ¿Se vio la hoja de referencia dentro del vídeo? ¿Se hizo en tramos?
+function sheetCheckHtml(t) {
+  const ch = t.characters || {}; const chain = t.chain;
+  const checks = chain ? chain.segments.map((s, i) => [i + 1, s.sheet_check]) : [[0, ch.sheet_check]];
+  const one = ([n, sc]) => {
+    if (!sc) return "";
+    const where = n ? `Tramo ${n}: ` : "";
+    if (sc.error) return `${where}no se pudo comprobar (${esc(sc.error)})`;
+    if (sc.retried && sc.kept === "reintento" && !sc.leak) return `${where}la hoja apareció (${sc.first.frames} fotogramas) y se repitió con otra semilla: el vídeo final no la muestra ✓`;
+    if (sc.retried) return `${where}<b>la hoja aparece</b> (${sc.frames} fotogramas, también tras repetir). Prueba otra semilla, un plano más cercano o menos movimiento de cámara.`;
+    if (sc.leak) return `${where}<b>la hoja aparece</b> en ${sc.frames} fotogramas (desde el segundo ${fmtNum(sc.seconds[0][0])}). Activa «repetir si la hoja aparece» o prueba otra semilla.`;
+    return `${where}la hoja no aparece en el vídeo ✓`;
+  };
+  const rows = checks.map(one).filter(Boolean);
+  return (chain ? `<dt>Tramos</dt><dd class="small">${chain.segments.length} tramos de 5 s con la hoja, unidos (${chain.joined.frames} fotogramas)</dd>` : "") +
+    (rows.length ? `<dt>Hoja en el vídeo</dt><dd class="small">${rows.join("<br>")}</dd>` : "");
+}
+
 function castResultHtml(t) {
   const ch = t.characters; const pl = ch.plan || {}; const chk = ch.check;
   const via = { generate: "Prompt Relay por tramos", "ic-lora": "hoja de referencia (Ingredients)", a2v: "guiado por el audio (sincronía labial)" }[ch.pipeline] || ch.pipeline;
   return `<dt>Personajes</dt><dd>${(pl.cast || []).map((c) => esc(c.name)).join(", ")} · ${esc(via)}${ch.sheet ? ` · <a href="/files/${esc(t.job)}/${esc(ch.sheet.file)}" target="_blank">hoja de referencia</a>` : ""}${ch.dialogue_audio ? ` · <a href="/files/${esc(t.job)}/${esc(ch.dialogue_audio.file)}" target="_blank">pista de diálogo</a>` : ""}${ch.composed ? ` · <span class="pill">colocados con FLUX.2</span>` : ""}</dd>
+    ${sheetCheckHtml(t)}
     ${chk ? `<dt>Coherencia</dt><dd class="small">${chk.skipped ? esc(chk.skipped) : chk.error ? `No se pudo comprobar: ${esc(chk.error)}` : (chk.advice || []).map(esc).join("<br>")}</dd>` : ""}`;
 }
 

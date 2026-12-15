@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from ascv2 import __version__, config, controls, envs, manifest, monitor, sysinfo
+from ascv2 import __version__, config, controls, envs, longvideo, manifest, monitor, sysinfo
 from ascv2.engines import GenRequest, get_engine
 from ascv2.preprocess import fit_image, image_size, sha256_of, snap, snap_frames
 from ascv2.paths import get_paths
@@ -241,12 +241,13 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         if not p.end_image:
             raise GenerationError("Falta el fotograma final.")
         if "flf" not in spec.get("capabilities", []):
-            raise GenerationError("«Fotograma a fotograma» necesita el motor LTX (instálalo en el Gestor de modelos).")
+            raise GenerationError("Este motor no admite «Fotograma a fotograma»: elige LTX-2.5 (recomendado) o Wan2.2 A14B "
+                                  "(experimental) e instálalo en el Gestor de modelos.")
         if not 0.1 <= float(p.end_strength) <= 1.0:
             raise GenerationError("La fidelidad al fotograma final debe estar entre 0,1 y 1,0.")
     if p.end_image:
         if "end_frame" not in spec.get("capabilities", []):
-            raise GenerationError("Este motor no admite fotograma final; usa LTX.")
+            raise GenerationError("Este motor no admite fotograma final; usa LTX-2.5 o Wan2.2 A14B.")
         end_src = Path(p.end_image)
         end_copy = job / f"end{end_src.suffix.lower() or '.png'}"
         if end_src.resolve() != end_copy.resolve():
@@ -295,6 +296,9 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
             st["frames"] = cast_res["frames"]
             st["duration_s"] = round(st["frames"] / st["fps"], 2)
             st["memory_risk"] = controls.memory_risk(engine_name, st["width"], st["height"], st["frames"])
+        if cast_res["extra"].get("pipeline") == "ic-lora" and st["frames"] > longvideo.SEG_FRAMES:
+            # 2.3.1: por tramos, la memoria es la de un tramo de 5 s
+            st["memory_risk"] = controls.memory_risk(engine_name, st["width"], st["height"], longvideo.SEG_FRAMES)
     if not prompt_used:
         raise GenerationError("Escribe un texto que describa el movimiento.")
 
@@ -320,62 +324,41 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
                "end_strength": float(p.end_strength) if end_prepared else None,
                **(cast_res["extra"] if cast_res else {})},
     )
-    engine_cmd = engine.command(req)
-    full_cmd = monitor.keep_awake_wrapper() + monitor.time_wrapper() + engine_cmd
-
-    emit({"phase": "generate", "message": "Generando vídeo…", "step": 0, "total": None, "job_dir": str(job)})
-    mon = monitor.MemoryMonitor().start()
     env = paths.environ()
     env["PYTHONUNBUFFERED"] = "1"
     env.update(engine.env_overrides(req))
     if engine_name == "demo":
         env["PYTHONPATH"] = os.pathsep.join([str(paths.app), env.get("PYTHONPATH", "")])
+    chain = None
+    leak = None
+    mon = monitor.MemoryMonitor().start()
     t_gen = time.time()
-    step_times: list[tuple[float, int, int]] = []
-    tail: list[str] = []
-    rc = -1
-    with open(log_path, "w", encoding="utf-8") as logf:
-        logf.write("$ " + " ".join(full_cmd) + "\n")
-        proc = subprocess.Popen(full_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                env=env, cwd=str(job), start_new_session=True, bufsize=1,
-                                encoding="utf-8", errors="replace")
-        with _LIVE_LOCK:
-            _LIVE.add(proc)
-        killer = threading.Thread(target=_watch_cancel, args=(proc, cancel), daemon=True)
-        killer.start()
-        assert proc.stdout is not None
-        try:
-            for raw in _iter_output(proc.stdout):
-                line = _ANSI.sub("", raw).rstrip()
-                if not line:
-                    continue
-                logf.write(line + "\n")
-                tail.append(line)
-                if len(tail) > 400:
-                    del tail[:200]
-                pr = engine.parse_progress(line)
-                if pr:
-                    step, total = pr
-                    if not step_times or step_times[-1][1:] != (step, total):
-                        step_times.append((time.time(), step, total))
-                    emit({"phase": "generate", "step": step, "total": total, "line": line[-200:]})
-                elif not monitor.is_time_report_line(line):
-                    emit({"phase": "generate", "line": line[-200:]})
-            rc = proc.wait()
-        finally:
-            if proc.poll() is None:
-                _kill(proc)
-            with _LIVE_LOCK:
-                _LIVE.discard(proc)
-            mem = mon.stop()
+    try:
+        with open(log_path, "w", encoding="utf-8") as logf:
+            if req.extra.get("pipeline") == "ic-lora" and req.frames > longvideo.SEG_FRAMES:
+                # 2.3.1 · Más de 5 s con la hoja: tramos de 5 s encadenados, la hoja en cada uno
+                chain = _run_ic_chain(engine, req, env, job, logf, emit, cancel)
+                req.extra["chain_prompts"] = chain["prompts"]
+                chain_cmds = chain.pop("commands")
+                engine_cmd = chain_cmds[0]
+                chain["commands"] = [[_redact(x, paths) for x in c] for c in chain_cmds]
+                step_times, tail = chain.pop("step_times"), chain.pop("tail")
+            else:
+                emit({"phase": "generate", "message": "Generando vídeo…", "step": 0, "total": None,
+                      "job_dir": str(job)})
+                engine_cmd = engine.command(req)
+                rc, tail, step_times = _run_engine(engine, engine_cmd, env, job, logf, emit, cancel)
+                if cancel.is_set():
+                    raise GenerationCancelled("Generación cancelada")
+                if rc != 0 or not out_mp4.exists() or out_mp4.stat().st_size == 0:
+                    hint = _diagnose("\n".join(tail[-80:]))
+                    raise GenerationError(f"El motor terminó con error (código {rc}). {hint} Registro: {log_path}")
+                if req.extra.get("pipeline") == "ic-lora" and req.extra.get("sheet"):
+                    leak = _leak_guard(engine, req, env, job, logf, emit, cancel, out_mp4, tail, step_times)
+    finally:
+        mem = mon.stop()
     t_gen_end = time.time()
-
-    if cancel.is_set():
-        raise GenerationCancelled("Generación cancelada")
     time_report = monitor.parse_time_report("\n".join(tail[-60:]))
-    if rc != 0 or not out_mp4.exists() or out_mp4.stat().st_size == 0:
-        hint = _diagnose("\n".join(tail[-80:]))
-        raise GenerationError(f"El motor terminó con error (código {rc}). {hint} Registro: {log_path}")
 
     vinfo = monitor.video_info(out_mp4)
     per_step = _per_step(step_times)
@@ -446,8 +429,12 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         "tag": p.tag,
         "job": _rel_job(job, paths),
     }
+    if chain:
+        trace["chain"] = chain
     if cast_res:
         trace["characters"] = cast_res["trace"]
+        if leak is not None:
+            trace["characters"]["sheet_check"] = leak
         trace["prompt"]["scene"] = scene_text  # descripción de la escena (mejorada si se pidió) antes del plan
         if p.characters.get("comprobar"):
             from ascv2 import cast_pipeline
@@ -496,6 +483,140 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
     return trace
 
 
+def _run_engine(engine, cmd: list[str], env: dict, job: Path, logf, emit, cancel: threading.Event,
+                prefix: str = "") -> tuple[int, list[str], list[tuple[float, int, int]]]:
+    """Ejecuta un comando del motor (con el envoltorio de memoria) y vuelca su salida al registro."""
+    full_cmd = monitor.keep_awake_wrapper() + monitor.time_wrapper() + cmd
+    logf.write("$ " + " ".join(full_cmd) + "\n")
+    logf.flush()
+    step_times: list[tuple[float, int, int]] = []
+    tail: list[str] = []
+    rc = -1
+    proc = subprocess.Popen(full_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            env=env, cwd=str(job), start_new_session=True, bufsize=1,
+                            encoding="utf-8", errors="replace")
+    with _LIVE_LOCK:
+        _LIVE.add(proc)
+    killer = threading.Thread(target=_watch_cancel, args=(proc, cancel), daemon=True)
+    killer.start()
+    assert proc.stdout is not None
+    try:
+        for raw in _iter_output(proc.stdout):
+            line = _ANSI.sub("", raw).rstrip()
+            if not line:
+                continue
+            logf.write(line + "\n")
+            tail.append(line)
+            if len(tail) > 400:
+                del tail[:200]
+            pr = engine.parse_progress(line)
+            if pr:
+                step, total = pr
+                if not step_times or step_times[-1][1:] != (step, total):
+                    step_times.append((time.time(), step, total))
+                emit({"phase": "generate", "step": step, "total": total, "line": (prefix + line)[-200:]})
+            elif not monitor.is_time_report_line(line):
+                emit({"phase": "generate", "line": (prefix + line)[-200:]})
+        rc = proc.wait()
+    finally:
+        if proc.poll() is None:
+            _kill(proc)
+        with _LIVE_LOCK:
+            _LIVE.discard(proc)
+    return rc, tail, step_times
+
+
+def _leak_guard(engine, req: GenRequest, env: dict, job: Path, logf, emit, cancel: threading.Event,
+                video: Path, tail: list[str], step_times: list, prefix: str = "") -> dict | None:
+    """2.3.1 · ¿Aparece la hoja de referencia en el vídeo? Si sí, se repite una vez con otra semilla.
+
+    Se queda el intento con menos fotogramas de hoja. Ver ``ascv2/longvideo.py`` (detector)."""
+    if not req.extra.get("sheet"):
+        return None
+    try:
+        rep = longvideo.check_sheet_leak(video, Path(req.extra["sheet"]), req.fps)
+    except Exception as e:  # noqa: BLE001 - el detector nunca hace perder el vídeo
+        return {"error": str(e)[:200]}
+    if not rep["leak"] or cancel.is_set() or not req.extra.get("leak_retry", True):
+        if rep["leak"]:
+            emit({"phase": "generate", "log": f"{prefix}Aviso: la hoja de referencia aparece en el vídeo "
+                  f"({rep['frames']} fotogramas, desde el segundo {rep['seconds'][0][0] if rep.get('seconds') else 0:.1f})."})
+        return {**rep, "retried": False}
+    emit({"phase": "generate", "message": f"{prefix}La hoja de referencia aparece en el vídeo "
+          f"({rep['frames']} fotogramas): se repite con otra semilla…", "step": 0, "total": None})
+    first = video.with_name(video.stem + "_con_hoja.mp4")
+    video.replace(first)
+    seed2 = (req.seed + 7919) % (2**31 - 1)
+    req2 = GenRequest(**{**req.__dict__, "seed": seed2, "output": video, "extra": dict(req.extra)})
+    rc, tail2, st2 = _run_engine(engine, engine.command(req2), env, job, logf, emit, cancel, prefix)
+    tail.extend(tail2)
+    step_times.extend(st2)
+    if cancel.is_set():
+        raise GenerationCancelled("Generación cancelada")
+    if rc != 0 or not video.exists() or video.stat().st_size == 0:
+        first.replace(video)
+        return {**rep, "retried": True, "retry_failed": True}
+    rep2 = longvideo.check_sheet_leak(video, Path(req.extra["sheet"]), req.fps)
+    if rep2["frames"] > rep["frames"]:
+        video.replace(video.with_name(video.stem + "_reintento.mp4"))
+        first.replace(video)
+        return {**rep, "retried": True, "retry": rep2, "kept": "primero", "seed_used": req.seed}
+    return {**rep2, "retried": True, "first": rep, "kept": "reintento", "seed_used": seed2}
+
+
+def _run_ic_chain(engine, req: GenRequest, env: dict, job: Path, logf, emit, cancel: threading.Event) -> dict:
+    """2.3.1 · Vídeo largo con la hoja: tramos de 121 fotogramas encadenados (``ascv2/longvideo.py``)."""
+    n, total = longvideo.chain_layout(req.frames)
+    prompts = list(req.extra.get("chain_prompts") or [req.prompt] * n)
+    if len(prompts) != n:
+        prompts = (prompts + [prompts[-1]] * n)[:n]
+    segs: list[Path] = []
+    info: list[dict] = []
+    commands: list[list[str]] = []
+    tail_all: list[str] = []
+    steps_all: list = []
+    start = req.image
+    context: list = []
+    for k in range(n):
+        if cancel.is_set():
+            raise GenerationCancelled("Generación cancelada")
+        last = k == n - 1
+        out = job / f"tramo_{k + 1}.mp4"
+        sreq = GenRequest(**{**req.__dict__, "image": start, "prompt": prompts[k], "output": out,
+                             "frames": longvideo.SEG_FRAMES, "seed": (req.seed + k) % (2**31 - 1),
+                             "end_image": req.end_image if last else None,
+                             "extra": {**req.extra, "context_frames": context}})
+        prefix = f"[tramo {k + 1}/{n}] "
+        emit({"phase": "generate", "message": f"Generando el tramo {k + 1} de {n} "
+              f"({longvideo.SEG_FRAMES / req.fps:.0f} s, con la hoja de referencia)…", "step": 0, "total": None,
+              "job_dir": str(job), "segment": k + 1, "segments": n})
+        cmd = engine.command(sreq)
+        commands.append(cmd)
+        logf.write(f"\n# --- tramo {k + 1}/{n} ---\n")
+        rc, tail, st = _run_engine(engine, cmd, env, job, logf, emit, cancel, prefix)
+        tail_all.extend(tail)
+        steps_all.extend(st)
+        if cancel.is_set():
+            raise GenerationCancelled("Generación cancelada")
+        if rc != 0 or not out.exists() or out.stat().st_size == 0:
+            hint = _diagnose("\n".join(tail[-80:]))
+            raise GenerationError(f"El motor terminó con error en el tramo {k + 1} de {n} (código {rc}). {hint} "
+                                  f"Registro: {job / 'log.txt'}")
+        leak = _leak_guard(engine, sreq, env, job, logf, emit, cancel, out, tail_all, steps_all, prefix)
+        segs.append(out)
+        info.append({"file": out.name, "frames": longvideo.SEG_FRAMES, "seed": sreq.seed, "prompt": prompts[k],
+                     "start_image": Path(start).name, "context": [Path(c[0]).name for c in context],
+                     "end_image": Path(req.end_image).name if last and req.end_image else None, "sheet_check": leak})
+        if not last:
+            start = longvideo.extract_frame(out, -1, job / f"tramo_{k + 1}_ultimo.png")
+            ctx = longvideo.extract_frame(out, -1 - longvideo.CONTEXT_BACK, job / f"tramo_{k + 1}_contexto.png")
+            context = [[str(ctx), -longvideo.CONTEXT_BACK, 1.0]]
+    emit({"phase": "generate", "message": f"Uniendo {n} tramos…", "step": 0, "total": None})
+    joined = longvideo.concat(segs, req.output, req.fps)
+    return {"segments": info, "joined": {**joined, "frames": total}, "commands": commands,
+            "tail": tail_all, "step_times": steps_all, "prompts": prompts}
+
+
 def _external_audio(p: "GenParams") -> bool | str:
     """Qué sonido debe pedir la mejora: narración propia (silencio), diálogo del planificador o el del motor."""
     if p.audio:
@@ -506,7 +627,8 @@ def _external_audio(p: "GenParams") -> bool | str:
     return False
 
 
-_ENGINE_EXTRA = ("pipeline", "segments", "audio", "sheet", "ic_lora", "ic_topology")
+_ENGINE_EXTRA = ("pipeline", "segments", "audio", "sheet", "ic_lora", "ic_topology", "ic_sampler", "leak_retry",
+                 "chain_prompts")
 
 
 def _extra_for_trace(req_extra: dict, job: Path, user_extra: dict) -> dict:

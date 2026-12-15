@@ -4,7 +4,9 @@
 * ``fastwan`` — FastWan2.2-TI2V-5B destilado DMD: 3 pasos sin CFG. mlx-video no trae
   el muestreo DMD, así que se ejecuta ``engine_scripts/fastwan_dmd.py``, que añade
   ese planificador y llama al mismo ``generate`` de mlx-video.
-* ``wan14b`` — Wan2.2-I2V-A14B (MoE de dos expertos, q4). Experimental en 24 GB.
+* ``wan14b`` — Wan2.2-I2V-A14B (MoE de dos expertos, q4). Experimental en 24 GB. 2.3.1: con fotograma
+  final usa ``engine_scripts/wan_flf.py`` (condición de primer y último fotograma, como Wan2.1 FLF2V y el
+  nodo ``WanFirstLastFrameToVideo`` de ComfyUI; experimental).
 """
 
 from __future__ import annotations
@@ -73,4 +75,7 @@ class Wan14BEngine(Engine):
 
     def command(self, req: GenRequest) -> list[str]:
         req.extra.setdefault("trim_first_frames", 1)  # recomendado por mlx-video para 14B
+        if req.end_image:  # 2.3.1: fotograma inicial y final (experimental)
+            script = str(get_paths().engine_scripts / "wan_flf.py")
+            return [self.python(), script, *_wan_args(req), "--end-image", str(req.end_image)]
         return [self.python(), _wan_runner(), *_wan_args(req)]

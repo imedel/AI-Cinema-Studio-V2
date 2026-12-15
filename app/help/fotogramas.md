@@ -1,6 +1,6 @@
 # Fotograma a fotograma
 
-Crea un vídeo que **empieza en una foto y termina en otra**. Es ideal para transiciones: un cambio de pose, un antes y después, un acercamiento de cámara entre dos encuadres o el paso del día a la noche. Usa el motor **LTX** (2.5 o 2.3), que admite fotograma inicial y final.
+Crea un vídeo que **empieza en una foto y termina en otra**. Es ideal para transiciones: un cambio de pose, un antes y después, un acercamiento de cámara entre dos encuadres o el paso del día a la noche. Desde la 2.3.1 **eliges el motor**: **LTX-2.5 ★** (recomendado: con sonido y personajes, de 5 a 20 s) o **Wan2.2 A14B** (experimental: sin sonido ni personajes, 5 s a 16 fps).
 
 ![Fotograma a fotograma](img/fotogramas.webp)
 
@@ -37,10 +37,19 @@ Desde la 2.3, con personajes aparece el panel **★ Opciones recomendadas**: mar
 
 Desde la 2.2.1 el botón **＋ Crear avatar ahora** está siempre visible en este apartado, aunque la casilla *Añadir personajes* esté sin marcar. El avatar creado entra directamente en la escena y queda guardado en tu carpeta de avatares para otros proyectos. La biblioteca completa y la carpeta fija se gestionan en la pestaña [Avatares](#/ayuda/avatares).
 
-## 3 · Calidad y fidelidad
+## 3 · Motor, calidad y fidelidad
+
+- **Motor de vídeo** (2.3.1). Solo aparecen activos los motores que admiten fotograma final:
+
+| Motor | Qué hace | Cuándo elegirlo |
+|---|---|---|
+| **LTX-2.5 ★ recomendado** | Fotograma inicial y final como guías, con sonido, personajes y hoja de referencia. De 5 a 20 s. | Siempre que esté instalado. |
+| **LTX-2.3 int4** | Igual, solo en modo destilado (sin hoja de referencia). | Si no tienes LTX-2.5. |
+| **Wan2.2 A14B · experimental** | Mismo método que la plantilla oficial de ComfyUI *Wan 2.2 14B First-Last Frame to Video*: el último fotograma se añade a la condición del modelo, igual que el primero. **5 s a 16 fps, sin sonido y sin personajes.** | Para comparar con LTX en escenas sin personajes. Wan2.2 A14B no se entrenó específicamente para el fotograma final (Wan2.1 tuvo un modelo aparte), así que el final puede no coincidir del todo. En 24 GB es lento. |
+| FastWan / Wan2.2 5B | — | Aparecen desactivados: **no admiten fotograma final**. Su método (mezcla con máscara en el primer fotograma) no sirve para el último por cómo comprime el tiempo su VAE. |
 
 - **⚡ Borrador / 🎬 Final**: igual que en el Estudio.
-- **¿Cuánto debe parecerse el último fotograma a tu imagen final?**
+- **¿Cuánto debe parecerse el último fotograma a tu imagen final?** (solo con LTX; Wan lo fija siempre al máximo)
   - **Alta (1,0)**: termina lo más cerca posible de tu imagen final. Recomendado.
   - **Media (0,7)**: deja más libertad al modelo para que el movimiento sea natural (el valor que usa Lightricks para inicio/final). El final se parecerá, pero no será idéntico.
 
@@ -48,7 +57,8 @@ Desde la 2.2.1 el botón **＋ Crear avatar ahora** está siempre visible en est
 
 Los mismos controles que el Estudio (proporción, duración, formatos de salida y opciones avanzadas). Diferencias:
 
-- **Duración mínima 5 s**: con menos tiempo el modelo tiende a interpolar sin movimiento natural. Máximo 20 s.
+- **Duración mínima 5 s**: con menos tiempo el modelo tiende a interpolar sin movimiento natural. Máximo 20 s con LTX; con Wan2.2 A14B, siempre 5 s.
+- **Con personajes y la hoja de referencia, más de 5 s se hace en tramos de 5 s** (2.3.1): 10 s = 2 tramos, 15 s = 3, 20 s = 4. Cada tramo lleva la hoja (la identidad no se pierde). El primer tramo empieza en tu fotograma inicial, y tu fotograma final solo se usa en el último. Un aviso bajo la duración te dice cuántos tramos se harán. Tarda unas tantas veces lo de un tramo. Ver [Personaje fiel](#/ayuda/fidelidad).
 - **Modo LTX** y **Ahorro de memoria**: ver la sección Estudio. Con LTX-2.3 int4 solo está el modo destilado.
 
 ## Resultado

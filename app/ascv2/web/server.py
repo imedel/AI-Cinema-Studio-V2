@@ -701,7 +701,8 @@ async def api_generate(request: Request):
     p = _params_from_body(b)
     name = _engine_for(p)
     if p.workflow == "flf" and "flf" not in manifest.engine(name).get("capabilities", []):
-        raise HTTPException(400, "«Fotograma a fotograma» necesita el motor LTX")
+        raise HTTPException(400, "Este motor no admite «Fotograma a fotograma»: elige LTX-2.5 (recomendado) o Wan2.2 A14B "
+                                 "(experimental)")
     if p.characters and "characters" not in manifest.engine(name).get("capabilities", []):
         raise HTTPException(400, "Los personajes necesitan el motor LTX: elígelo en «Motor» (o pulsa «Aplicar "
                                  "recomendaciones»)")
@@ -713,7 +714,7 @@ async def api_generate(request: Request):
         from ascv2 import cast_pipeline
 
         try:
-            cast_pipeline.choose_pipeline(p.characters, manifest.engine_model(name, p.model_id) if name != "demo" else None)
+            cast_pipeline.choose_pipeline(p.characters, manifest.engine_model(name, p.model_id) if name != "demo" else "ltx25-demo")
         except cast_pipeline.CastError as e:
             raise HTTPException(400, str(e)) from e
 
@@ -1355,7 +1356,8 @@ def characters_list():
         lst, err = [], str(e)
     return {"characters": lst, "folder": chars.folder_status(), "folder_error": err, "catalog": chars.catalog(),
             "models": _characters_models(), "entradas": scene_plan.ENTRADAS, "voice_modes": scene_plan.VOICE_MODES,
-            "identity_modes": scene_plan.IDENTITY_MODES, "topologies": cast_pipeline.TOPOLOGIES}
+            "identity_modes": scene_plan.IDENTITY_MODES, "topologies": cast_pipeline.TOPOLOGIES,
+            "samplers": cast_pipeline.SAMPLERS}
 
 
 # --- 2.2.1 · carpeta fija de avatares -----------------------------------------------------------------
@@ -1442,8 +1444,9 @@ def _lenient_block(raw) -> dict:
     cast = [c for c in (raw.get("cast") or []) if isinstance(c, dict) and c.get("id")][:8]
     return {"cast": [{"id": str(c["id"])} for c in cast], "voz": raw.get("voz") or "ninguna",
             "identidad": raw.get("identidad") or "auto", "integrar": bool(raw.get("integrar")),
-            "comprobar": bool(raw.get("comprobar")), "topologia": raw.get("topologia") or "standard",
-            "vestuario": bool(raw.get("vestuario", True))}
+            "comprobar": bool(raw.get("comprobar")), "topologia": raw.get("topologia") or "single",
+            "vestuario": bool(raw.get("vestuario", True)), "muestreador": raw.get("muestreador") or "cfgpp",
+            "reintentar": bool(raw.get("reintentar", True))}
 
 
 @app.post("/api/characters/recommend")

@@ -174,6 +174,18 @@ Con el instalador (método clásico):
    instalador, en `logs/instalacion.log` (o en `$TMPDIR/ascv2-instalacion.log` si falló antes de
    encontrar la carpeta).
 
+## 7 a. Novedades de la 2.3.1
+
+- **La hoja de referencia no debería verse en el vídeo**: por defecto se usa la receta del flujo oficial de
+  Lightricks (una pasada a resolución completa, muestreador `euler_ancestral_cfg_pp` y texto negativo). Si aun
+  así aparece, ASCV2 lo detecta y repite una vez con otra semilla. La ficha del resultado lo dice.
+- **Hasta 20 s con la hoja**: lo recomendado son 5 s, pero puedes subir la duración. Se hace en tramos de 5 s
+  encadenados, cada uno con la hoja completa. Tarda unas tantas veces lo de un tramo.
+- **Fotograma a fotograma → Motor de vídeo**: LTX-2.5 ★ (recomendado) o Wan2.2 A14B (experimental, 5 s, sin
+  sonido ni personajes).
+- **Caras**: en planos generales (personaje caminando de cuerpo entero) la cara ocupa pocas celdas del modelo
+  y sale peor. Usa planos medios o primeros planos.
+
 ## 7 bis. Novedades de la 2.3: personaje fiel
 
 - **Estudio → Personaje en la imagen**: marca *Añadir uno de mis avatares*, elige el avatar y escribe dónde

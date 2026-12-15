@@ -650,7 +650,9 @@
       "frame_rule": "4n+1",
       "fps": 16,
       "capabilities": [
-        "i2v"
+        "i2v",
+        "end_frame",
+        "flf"
       ],
       "presets": {
         "draft": {
@@ -690,7 +692,10 @@
           "dual": true
         }
       },
-      "limits_source": "Wan2.2 I2V-A14B: frame_num=81 a 16 fps (≈5 s), sample_steps=40, sample_guide_scale=(3.5, 3.5) (wan/configs)."
+      "limits_source": "Wan2.2 I2V-A14B: frame_num=81 a 16 fps (≈5 s), sample_steps=40, sample_guide_scale=(3.5, 3.5) (wan/configs).",
+      "flf_min_frames": 81,
+      "flf_experimental": true,
+      "flf_source": "Plantilla oficial de ComfyUI «Wan 2.2 14B First-Last Frame to Video» (pesos I2V-A14B alto/bajo ruido, nodo WanFirstLastFrameToVideo): https://docs.comfy.org/tutorials/video/wan/wan2_2 · referencia Wan2.1 FLF2V: https://github.com/Wan-Video/Wan2.1/blob/main/wan/first_last_frame2video.py"
     },
     "demo": {
       "label": "Demostración (sin IA, solo para probar la app)",

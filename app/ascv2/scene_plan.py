@@ -100,6 +100,7 @@ T = {  # frases del planificador (inglés, español)
     "silent_mouth": ("{a} speaks silently with natural mouth movement", "{a} habla en silencio con un movimiento natural de la boca"),
     "end": ("The shot settles smoothly into the composition of the final frame, with no cuts",
             "El plano llega con suavidad a la composición del fotograma final, sin cortes"),
+    "continues": ("The action keeps going smoothly, with no cuts", "La acción sigue con suavidad, sin cortes"),
     "first": ("First, ", "Primero, "), "then": ("Then, ", "Después, "), "finally": ("Finally, ", "Por último, "),
     "person": ("a person", "una persona"),
     "and": (" and ", " y "),
@@ -257,11 +258,12 @@ def latent_lengths(weights: list[float], frames: int) -> list[int]:
 
 def plan(cast_metas: list[dict], cast_opts: list[dict], dialogo: list[dict], interaccion: str,
          prompt: str, duration_s: float, frames: int, fps: int, lang: str = "en",
-         voz: str = "ninguna", relay: bool = True) -> dict:
+         voz: str = "ninguna", relay: bool = True, final: bool = True) -> dict:
     """Plan de la escena.
 
     ``cast_opts``: [{id, entrada, accion}] en el mismo orden que ``cast_metas``.
     ``dialogo``: [{id, texto}] en orden de turno. ``relay``: True → tramos para Prompt Relay.
+    ``final``: False en los tramos intermedios de un vídeo largo (2.3.1): no se cierra la escena.
     """
     if lang not in ("en", "es"):
         lang = "en"
@@ -332,7 +334,7 @@ def plan(cast_metas: list[dict], cast_opts: list[dict], dialogo: list[dict], int
                         "de voz para que se oigan.")
     # 4) Cierre
     closing = [_t("leaves", lang).format(who=desc[m["id"]]) for m in leaving]
-    closing.append(_t("end", lang))
+    closing.append(_t("end" if final else "continues", lang))
     beats.append({"text": _cap("; ".join(closing)), "weight_s": MIN_BEAT_S, "speaker": None})
 
     # Tiempos

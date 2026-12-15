@@ -1,4 +1,4 @@
-# AI Studio Cinema V2 (ASCV2) · versión 2.3.0
+# AI Studio Cinema V2 (ASCV2) · versión 2.3.1
 
 **Animar una foto a partir de un texto (Image-to-Video) y crear vídeos que van de un fotograma a
 otro, 100 % en local, en un Mac con Apple Silicon.**
@@ -22,6 +22,9 @@ Gestor de modelos y desde Personajes.
 ≈1 megapíxel con 3 vistas. La hoja *Ingredients* se usa como se entrenó (768×448, 5 s, texto en dos partes,
 una pasada a resolución completa). Las opciones que mejor mantienen la identidad aparecen marcadas con
 **★ Recomendado** y se aplican con un botón.
+*Versión 2.3.1*: la hoja de referencia ya no se ve dentro del vídeo (receta oficial de Lightricks + detector y
+repetición automática), **hasta 20 s** con la hoja en tramos de 5 s encadenados, y **selector de motor** en
+Fotograma a fotograma (LTX-2.5 ★ o Wan2.2 A14B experimental).
 Ver [CHANGELOG](CHANGELOG.md).
 
 ```
@@ -149,6 +152,17 @@ Todas están verificadas contra el código fuente de las librerías en los commi
 
 ## 4. Estado de las pruebas
 
+- **2.3.1**: 158 pruebas automáticas. La nueva `test_v231.py` comprueba:
+  - el reparto en tramos (5/10/15/20 s) y del texto por frases;
+  - el detector de hoja (escenas frente a hoja copiada, con ruido o mezclada) y la racha mínima;
+  - el comando LTX con `euler_ancestral_cfg_pp` y texto negativo, y la guía de contexto en el índice −8;
+  - el texto de cada tramo (cierre solo en el último, entrada de personajes, hoja con todo el reparto);
+  - de punta a punta con el motor de prueba: 10 s → 2 tramos y 241 fotogramas, fotograma final solo en el
+    último tramo, y la repetición con otra semilla cuando la hoja aparece (o solo el aviso si se desactiva);
+  - los parches de Wan2.2 A14B con fotograma final (con numpy) y su comando, y los motores admitidos.
+
+  Interfaz comprobada con Playwright: selector de motor en Fotograma a fotograma (FastWan y Wan 5B
+  desactivados) y un vídeo de prueba sin errores de consola.
 - **2.3.0**: 145 pruebas automáticas. La nueva `test_v23.py` comprueba:
   - las recomendaciones con y sin hoja, voces guardadas y motor Wan, y que cada una cita su fuente;
   - las celdas latentes por cara;
