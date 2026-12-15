@@ -1,5 +1,46 @@
 # Cambios
 
+## 2.3.0 · Personaje fiel: añadir un avatar a una imagen en el Estudio y opciones ★ recomendadas (2026-12-15)
+
+Objetivo: que el personaje sea **el mismo** durante todo el vídeo, sin caras deformadas ni otra persona, y que
+la app diga qué opciones dan el mejor resultado. Las fuentes están en `docs/FUENTES.md` (44–46).
+
+- **Estudio · «Personaje en la imagen»** (nuevo):
+  - Eliges uno o varios avatares y escribes dónde están y qué hacen.
+  - **✨ Añadir a la imagen (vista previa)** los coloca con FLUX.2 [klein] (`POST /api/characters/compose`,
+    tarea de la GPU, `cast_pipeline.compose_preview`).
+  - Comparas la original y la compuesta. Con DINOv2 instalado ves el **parecido** con sus fotos.
+  - Pides **Otra versión** (otra semilla) hasta que sea él, y **✓ Usar esta imagen para el vídeo** la convierte
+    en la imagen del vídeo. **↩ Volver a la imagen original** lo deshace.
+  - Los personajes ya funcionan en el Estudio (antes solo en Fotograma a fotograma) con el motor LTX:
+    capacidad `characters` en `models.json`.
+- **Composición de alta fidelidad** (Estudio y Fotograma a fotograma):
+  - Se compone a **≈1 megapíxel** con el encuadre del vídeo y después se reduce con Lanczos. Antes se componía
+    a 512×320 y FLUX inventaba la cara.
+  - **Un personaje por pasada con 3 vistas** suyas (frontal, cuerpo entero, tres cuartos). Antes era una sola
+    foto por personaje.
+  - **Vestuario fijo**: el fotograma final se compone mirando también el inicial ya compuesto, para que no
+    cambien la ropa ni el peinado.
+- **Hoja de referencia (IC-LoRA Ingredients), tal como se entrenó** (ficha de Lightricks):
+  - Texto en dos partes: `Reference sheet: <paneles>` / `Generated video: <acción>`.
+  - Mínimo **121 fotogramas** (el vídeo se alarga a 5 s si pides menos).
+  - Nueva resolución **Personaje · 768×448** (preajuste `personaje`, marcado `untested`: no cuenta como
+    «probado» en el aviso de memoria).
+  - Nuevo **Refinado con la hoja**:
+    - *Una pasada a resolución completa* (`ic-lora --single-stage`, la topología del flujo oficial de Lightricks);
+    - *Dos etapas con la hoja también en el refinado* (`--stage-2-ic-lora`, como upstream);
+    - *Dos etapas estándar*.
+- **★ Opciones recomendadas para un personaje fiel** (`ascv2/fidelity.py`, `POST /api/characters/recommend`):
+  - Panel con cada recomendación, su porqué y su fuente.
+  - **★** junto a la opción recomendada en cada control (resolución, modo LTX, motor, duración, coherencia,
+    refinado, colocar, vestuario, comprobar).
+  - Botón **★ Aplicar recomendaciones**. Puedes elegir otra cosa después.
+  - Incluye un cálculo de **celdas latentes por cara** según resolución y modo (VAE de LTX 32×32) y avisos:
+    voces guardadas sin hoja, avatar sin vistas completas, aspecto en inglés sin ropa.
+- Ayuda nueva **Personaje fiel (★ recomendado)**; *Estudio*, *Personajes*, *Fotograma a fotograma* y
+  *Solución de problemas* actualizadas con capturas.
+- 145 pruebas (nueva `test_v23.py`).
+
 ## 2.2.2 · Correcciones: hoja de referencia de LTX (ffprobe) y DINOv2 en el Gestor de modelos (2026-12-14)
 
 - **Corregido: «El motor terminó con error (código 1)» al generar con personajes y la hoja de referencia**

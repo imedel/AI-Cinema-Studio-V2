@@ -112,6 +112,23 @@ Opciones: **Automático** (usa la hoja de referencia si está instalada), **Hoja
 
   ![Descargar DINOv2 desde Personajes](img/personajes-dinov2.webp)
 
+### ★ Opciones recomendadas (2.3)
+
+En cuanto hay un personaje en la escena aparece el panel **★ Opciones recomendadas para un personaje fiel**. Cada control muestra **★** junto a la opción que mejor mantiene la cara y la ropa. **★ Aplicar recomendaciones** las elige por ti. Puedes cambiar después lo que quieras.
+
+![Opciones recomendadas en Fotograma a fotograma](img/fotogramas-recomendaciones.webp)
+
+Lo nuevo de la 2.3 en este apartado:
+
+- **Refinado con la hoja**: *Una pasada a resolución completa* (★, el flujo oficial de Lightricks), *Dos etapas con la hoja también en el refinado* o *Dos etapas estándar* (más rápido, pero el último paso no ve la hoja).
+- **La hoja usa el texto en dos partes** con el que se entrenó *Ingredients* (`Reference sheet: …` / `Generated video: …`) y al menos **121 fotogramas** (5 s). Si pides menos, ASCV2 alarga el vídeo.
+- **Colocar con FLUX.2** compone ahora a **≈1 megapíxel** con **3 vistas** de cada personaje (antes: al tamaño del vídeo y una sola foto). Después reduce la imagen al tamaño del vídeo.
+- **Vestuario fijo**: el fotograma final se compone mirando también el inicial ya compuesto, para que no cambien la ropa ni el peinado.
+
+![Refinado con la hoja y vestuario fijo](img/fotogramas-personaje.webp)
+
+El porqué de cada recomendación, con sus fuentes, está en [Personaje fiel](#/ayuda/fidelidad).
+
 ## 4 · El plan de la escena
 
 **🗺 Ver el plan de la escena** muestra, sin generar nada, lo que recibirá el modelo:

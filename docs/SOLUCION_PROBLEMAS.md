@@ -56,6 +56,17 @@ Registros: `ASCV2/logs/instalacion.log` (instalador), `ASCV2/logs/lanzador.log` 
 | «El disco … no está conectado» al elegir carpeta | Ruta `/Volumes/<disco>/…` con el disco sin montar | Conecta el disco antes de elegirla. |
 | Falta un avatar en un proyecto | Se creó con otra carpeta de avatares activa | Elige esa carpeta, o vuelve a la actual con *Copiar los avatares que ya tengo*. |
 
+## Personaje fiel (2.3)
+
+| Síntoma | Causa | Qué hacer |
+|---|---|---|
+| Cara deformada u otra persona | Pocos píxeles por cara (destilado a media resolución, VAE 32×32), clip largo, sin hoja | **★ Aplicar recomendaciones**, plano medio o primer plano, vista previa con *Otra versión*. |
+| La ropa cambia entre principio y final | Fotogramas compuestos por separado | **Vestuario fijo** y ropa escrita en el *aspecto en inglés*. |
+| Aviso de carga con *Personaje 768×448* | Tamaño no medido por ASCV2 en 24 GB con la hoja en una pasada | Cierra apps. Si falta memoria: *Dos etapas con la hoja también en el refinado*, la estándar o resolución Alta. |
+| «Los personajes necesitan el motor LTX» | Motor Wan elegido en el Estudio | Motor LTX o **★ Aplicar recomendaciones**. |
+| El vídeo dura 5 s aunque pedí menos | *Ingredients* necesita ≥ 121 fotogramas | Esperado. Para menos, *Fotogramas + descripción*. |
+| «Añadir a la imagen» desactivado | Falta FLUX.2 [klein] 4B o no hay imagen | Descárgalo (botón en el propio panel) y sube la imagen. |
+
 ## Personajes: errores corregidos en la 2.2.2
 
 | Síntoma | Causa | Qué hacer |

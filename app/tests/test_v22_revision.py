@@ -127,12 +127,20 @@ def test_comprobacion_registrada_y_cancelable(tmp_path):
 
 
 def test_componer_cuatro_personajes_y_sin_referencias(tmp_path, monkeypatch):
-    """Hallazgos 8 y 9: con 4 personajes se hacen dos pasadas; sin referencias, error legible."""
+    """Hallazgos 8 y 9 (2.3: una pasada por personaje, con sus vistas); sin referencias, error legible."""
+    import shutil
+
     from ascv2 import cast_pipeline, imagegen
     from ascv2 import characters as chars
 
     calls = []
-    monkeypatch.setattr(imagegen, "edit", lambda imgs, prompt, out, **kw: calls.append(len(imgs)) or out)
+
+    def fake_edit(imgs, prompt, out, **kw):
+        calls.append(len(imgs))
+        shutil.copy(imgs[0], out)
+        return out
+
+    monkeypatch.setattr(imagegen, "edit", fake_edit)
     ids = []
     for n in ("Ana", "Luis", "Sofía", "Marta"):
         c = _new(n, consent=True)
@@ -140,13 +148,14 @@ def test_componer_cuatro_personajes_y_sin_referencias(tmp_path, monkeypatch):
         ids.append(c["id"])
     block = {"cast": [{"id": i, "entrada": "inicio"} for i in ids]}
     src = make_image(tmp_path / "s.png")
-    res = cast_pipeline.compose_frames(tmp_path, block, "en", src, None, 512, 512, 1, lambda d: None, None)
-    assert calls == [4, 2] and "inicio" in res
+    res, hq = cast_pipeline.compose_frames(tmp_path, block, "en", {"inicio": src}, 512, 512, "auto", 1,
+                                           lambda d: None, None)
+    assert calls == [2, 2, 2, 2] and "inicio" in res and "inicio" in hq
     m = chars.get(ids[0])
     chars.remove_reference(ids[0], m["refs"][0]["file"])
     with pytest.raises(cast_pipeline.CastError, match="referencia"):
-        cast_pipeline.compose_frames(tmp_path, {"cast": [{"id": ids[0], "entrada": "inicio"}]}, "en", src, None,
-                                     512, 512, 1, lambda d: None, None)
+        cast_pipeline.compose_frames(tmp_path, {"cast": [{"id": ids[0], "entrada": "inicio"}]}, "en",
+                                     {"inicio": src}, 512, 512, "auto", 1, lambda d: None, None)
 
 
 def test_ingredients_en_ltx23_se_rechaza_antes_de_la_cola(client, tmp_path):

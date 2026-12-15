@@ -45,6 +45,20 @@ from ascv2 import manifest, monitor, scene_plan
 from ascv2.paths import get_paths
 
 INGREDIENTS_ID = "ltx25-ingredients"
+# 2.3 · La IC-LoRA Ingredients se entrenó con clips de 121 fotogramas (768×448, 24 fps) y su ficha pide
+# una referencia de ≥ 121 fotogramas («shorter references break the reference-encoding bucket»).
+INGREDIENTS_MIN_FRAMES = 121
+# Cómo se refina la imagen con la hoja (ltx-2-mlx ``ic-lora``):
+#   single   ``--single-stage``: una pasada a resolución completa con la hoja en todos los pasos (la
+#            topología del flujo oficial de Lightricks «LTX-2.5_ICLoRA_Ingredients_Single_Stage_Distilled»)
+#   stage2   ``--stage-2-ic-lora``: dos etapas, y el refinado conserva la IC-LoRA y la hoja (como upstream)
+#   standard dos etapas; el refinado a resolución completa no ve la hoja (lo más rápido)
+TOPOLOGIES = {
+    "single": "Una pasada a resolución completa (flujo oficial de Lightricks)",
+    "stage2": "Dos etapas con la hoja también en el refinado",
+    "standard": "Dos etapas estándar (más rápido)",
+}
+COMPOSE_ORDER = ("frontal", "cuerpo", "tres_cuartos", "perfil", "expresion", "espalda")
 DIALOGUE_SR = 24000
 MAX_LINES = 12
 MAX_LINE_CHARS = 300
@@ -125,10 +139,14 @@ def validate(block) -> dict | None:
 
         if not imagegen.available():
             raise CastError("Colocar personajes en los fotogramas necesita FLUX.2 [klein] 4B (Gestor de modelos)")
+    topo = block.get("topologia") or "standard"
+    if topo not in TOPOLOGIES:
+        raise CastError("Modo de refinado de la hoja desconocido")
     return {"cast": clean_cast, "dialogo": clean_dlg,
             "interaccion": " ".join(str(block.get("interaccion") or "").split())[:500],
             "voz": voz, "identidad": ident, "integrar": bool(block.get("integrar")),
             "comprobar": bool(block.get("comprobar")),
+            "topologia": topo, "vestuario": bool(block.get("vestuario", True)),
             "lang": block.get("lang") if block.get("lang") in ("en", "es") else "en"}
 
 
@@ -150,12 +168,39 @@ def choose_pipeline(block: dict, model_id: str | None) -> tuple[str, str]:
                         "en su franja de tiempo.")
 
 
+_VIEW_EN = {"frontal": "a front-facing face close-up", "tres_cuartos": "a three-quarter view", "perfil": "a side profile",
+            "cuerpo": "a full-body view", "espalda": "a back view", "expresion": "a smiling close-up"}
+
+
+def sheet_description(metas: list[dict]) -> str:
+    """Descripción de los paneles de la hoja, como en los ejemplos de la ficha de Ingredients."""
+    n = len(metas)
+    parts = []
+    for i, m in enumerate(metas):
+        views = [_VIEW_EN.get(r["view"], "a view") for r in chars.sheet_refs(m)]
+        where = "" if n == 1 else (f"{'Left' if i == 0 else 'Right' if i == n - 1 else 'Middle'} column "
+                                   if n <= 3 else f"Column {i + 1} ")
+        desc = scene_plan.descriptor(m, "en")
+        desc = desc[0].upper() + desc[1:]
+        parts.append(f"**{where}(Character):** {desc}, shown as {', '.join(views[:-1]) + ' and ' + views[-1] if len(views) > 1 else views[0]}.")
+    return " ".join(parts) + " Plain black background, no text."
+
+
+def ingredients_prompt(metas: list[dict], generated: str) -> str:
+    """Formato de dos partes con el que se entrenó la IC-LoRA (ficha de Lightricks, «How It Works»):
+    ``Reference sheet: <paneles>`` y ``Generated video: <lo que pasa>``."""
+    return f"Reference sheet: {sheet_description(metas)}\n\nGenerated video: {generated.strip()}"
+
+
 def plan_for(block: dict, prompt: str, duration_s: float, frames: int, fps: int, model_id: str | None) -> dict:
     metas = [chars.get(c["id"]) for c in block["cast"]]
     pipeline, why = choose_pipeline(block, model_id)
     pl = scene_plan.plan(metas, block["cast"], block["dialogo"], block["interaccion"], prompt, duration_s, frames,
                          fps, block["lang"], block["voz"], relay=(pipeline == "generate"))
     pl["pipeline"], pl["pipeline_why"] = pipeline, why
+    if pipeline == "ic-lora":  # 2.3: el formato de texto con el que se entrenó Ingredients
+        pl["global_prompt"] = ingredients_prompt(metas, pl["global_prompt"])
+        pl["ic_topology"] = block.get("topologia") or "standard"
     return pl
 
 
@@ -218,40 +263,145 @@ def synth_dialogue(job: Path, pl: dict, emit: Emit, cancel: threading.Event | No
 
 
 # --- colocar personajes en los fotogramas (FLUX.2) -------------------------------------------------------
+#
+# 2.3 · Composición de alta fidelidad:
+# * Se compone a ≈1 MP (``imagegen.hq_size``) y después se reduce al tamaño del vídeo con Lanczos. Antes
+#   se componía directamente a 512×320: la cara salía con muy pocos píxeles y FLUX la inventaba.
+# * Un personaje por pasada con hasta 3 vistas suyas (frontal, cuerpo, tres cuartos): más información de
+#   identidad que una sola foto (DreamBooth, Ruiz et al. 2023: 3–5 imágenes; PhotoMaker, Li et al. 2024).
+# * «Vestuario fijo» (Fotograma a fotograma): el fotograma final se compone usando también el inicial ya
+#   compuesto como referencia, para que la ropa y el peinado no cambien entre los dos.
 
-def compose_frames(job: Path, block: dict, lang: str, prepared: Path, end_prepared: Path | None, width: int,
-                   height: int, seed: int, emit: Emit, cancel: threading.Event | None) -> dict:
+def refs_for(meta: dict, k: int = 3) -> list[Path]:
+    """Las k mejores referencias en vistas distintas (frontal y cuerpo primero)."""
+    refs = list(meta.get("refs") or [])
+    chosen: list[dict] = []
+    for v in COMPOSE_ORDER:
+        cands = [r for r in refs if r["view"] == v and r not in chosen]
+        if cands:
+            chosen.append(max(cands, key=lambda r: (min(r["width"], r["height"]), r.get("sharpness", 0))))
+        if len(chosen) >= k:
+            break
+    for r in refs:  # vistas repetidas si no hay bastantes distintas
+        if len(chosen) >= k:
+            break
+        if r not in chosen:
+            chosen.append(r)
+    if not chosen:
+        raise CastError(f"«{meta['name']}» no tiene imágenes de referencia: añade al menos una.")
+    return [chars.char_dir(meta["id"]) / r["file"] for r in chosen[:k]]
+
+
+def compose_still(base: Path, people: list[tuple[dict, str]], out: Path, *, seed: int, where: str,
+                  emit: Emit, cancel: threading.Event | None, outfit_ref: Path | None = None,
+                  label: str = "la imagen") -> Path:
+    """Coloca a cada persona en ``base`` (ya a ≈1 MP), una pasada por persona. Devuelve ``out``."""
+    from PIL import Image
+
     from ascv2 import imagegen
 
-    res = {}
-    for which, src, entr in (("inicio", prepared, ("inicio", "ambos", "sale")),
-                             ("final", end_prepared, ("final", "ambos", "entra"))):
+    with Image.open(base) as im:
+        w, h = im.size
+    cur = base
+    for i, (meta, accion) in enumerate(people):
+        if cancel is not None and cancel.is_set():
+            raise CastError("Cancelado")
+        k = imagegen.REFS_PER_PERSON - (1 if outfit_ref else 0)
+        refs = refs_for(meta, k)
+        imgs = [cur, *refs] + ([outfit_ref] if outfit_ref else [])
+        desc = scene_plan.descriptor(meta, "en")
+        place = (accion.strip().rstrip(".") if accion and accion.strip() else where)
+        prompt = imagegen.compose_one_prompt(desc, len(refs), place, keep_others=i > 0,
+                                             outfit_image=len(imgs) if outfit_ref else None)
+        emit({"phase": "compose", "message": f"Colocando a {meta['name']} en {label} "
+                                             f"({len(refs)} vistas de referencia, {w}×{h})…"})
+        step = out.with_name(f"{out.stem}_paso{i + 1}{out.suffix}")
+        imagegen.edit(imgs, prompt, step, seed=seed + i, width=w, height=h,
+                      log=lambda m: emit({"phase": "compose", "log": m}), cancel=cancel)
+        cur = step
+    if cur == base:
+        raise CastError("No hay personajes que colocar")
+    cur.replace(out)
+    for f in out.parent.glob(f"{out.stem}_paso*{out.suffix}"):
+        f.unlink(missing_ok=True)
+    return out
+
+
+def compose_frames(job: Path, block: dict, lang: str, sources: dict, width: int, height: int, fit_mode: str,
+                   seed: int, emit: Emit, cancel: threading.Event | None) -> tuple[dict, dict]:
+    """Fotogramas con los personajes: ({inicio|final: imagen al tamaño del vídeo}, {…: imagen a ≈1 MP})."""
+    from ascv2 import imagegen
+    from ascv2.preprocess import fit_image
+
+    res, hq = {}, {}
+    hw, hh = imagegen.hq_size(width, height)
+    for which, entr in (("inicio", ("inicio", "ambos", "sale")), ("final", ("final", "ambos", "entra"))):
+        src = sources.get(which)
         if src is None:
             continue
         cast = [c for c in block["cast"] if c["entrada"] in entr]
         if not cast:
             continue
-        metas = [chars.get(c["id"]) for c in cast]
-        refs = []
-        for m in metas:
-            r = chars.best_ref(m, ("cuerpo", "frontal", "tres_cuartos"))
-            if r is None:
-                raise CastError(f"«{m['name']}» ya no tiene imágenes de referencia: añade al menos una.")
-            refs.append(chars.char_dir(m["id"]) / r["file"])
+        people = [(chars.get(c["id"]), c.get("accion") or "") for c in cast]
+        base = job / f"{which}_base_hq.png"
+        fit_image(Path(src), base, hw, hh, fit_mode)  # el mismo encuadre que el vídeo, a ≈1 MP
+        stem = "input" if which == "inicio" else "end"
+        out_hq = job / f"{stem}_con_personajes_hq.png"
+        outfit = hq.get("inicio") if which == "final" and block.get("vestuario", True) else None
         where = "standing in the scene" if which == "inicio" else "in their final positions"
-        out = job / f"{'input' if which == 'inicio' else 'end'}_con_personajes.png"
-        # FLUX.2 [klein] admite la imagen base + 3 referencias por pasada: con 4 personajes, dos pasadas
-        per = imagegen.MAX_REFS_EDIT - 1
-        base = src
-        for i in range(0, len(metas), per):
-            grp, grefs = metas[i:i + per], refs[i:i + per]
-            emit({"phase": "compose",
-                  "message": f"Colocando {', '.join(m['name'] for m in grp)} en el fotograma {which}…"})
-            imagegen.edit([base, *grefs], imagegen.compose_prompt([scene_plan.descriptor(m, "en") for m in grp], where),
-                          out, seed=seed, width=width, height=height,
-                          log=lambda m: emit({"phase": "compose", "log": m}), cancel=cancel)
-            base = out
-        res[which] = out
+        compose_still(base, people, out_hq, seed=seed, where=where, emit=emit, cancel=cancel, outfit_ref=outfit,
+                      label=f"el fotograma {which}")
+        base.unlink(missing_ok=True)
+        out = job / f"{stem}_con_personajes.png"
+        fit_image(out_hq, out, width, height, "crop")  # reducción Lanczos al tamaño del vídeo
+        res[which], hq[which] = out, out_hq
+    return res, hq
+
+
+def compose_preview(src: Path, cast: list[dict], out: Path, *, width: int, height: int, fit_mode: str, seed: int,
+                    emit: Emit, cancel: threading.Event | None, score: bool = True) -> dict:
+    """2.3 · Estudio: «Añadir el personaje a la imagen» con vista previa.
+
+    ``cast``: [{id, accion}]. Compone a ≈1 MP con el encuadre del vídeo (``width``×``height`` + ajuste) y,
+    si DINOv2 está instalado, mide el parecido de cada personaje con sus referencias en la imagen.
+    """
+    from PIL import Image
+
+    from ascv2 import imagegen
+    from ascv2.preprocess import fit_image
+
+    if not imagegen.available():
+        raise CastError("Hace falta FLUX.2 [klein] 4B (Gestor de modelos, ≈16 GB, sin cuenta)")
+    if not cast:
+        raise CastError("Elige al menos un personaje")
+    if len(cast) > chars.MAX_CAST:
+        raise CastError(f"Como máximo {chars.MAX_CAST} personajes")
+    people = []
+    for c in cast:
+        try:
+            meta = chars.get(str(c.get("id") or ""))
+        except chars.CharacterError as e:
+            raise CastError(str(e)) from e
+        if not meta.get("refs"):
+            raise CastError(f"«{meta['name']}» no tiene imágenes de referencia: añade al menos un primer plano")
+        people.append((meta, " ".join(str(c.get("accion") or "").split())[:200]))
+    hw, hh = imagegen.hq_size(width, height)
+    base = out.with_name(out.stem + "_base.png")
+    fit_image(src, base, hw, hh, fit_mode)
+    try:
+        compose_still(base, people, out, seed=seed, where="standing in the scene", emit=emit, cancel=cancel)
+    finally:
+        base.unlink(missing_ok=True)
+    with Image.open(out) as im:
+        w, h = im.size
+    res = {"width": w, "height": h, "seed": seed, "video_size": [width, height],
+           "refs": {m["name"]: [p.name for p in refs_for(m)] for m, _ in people}}
+    if score and manifest.is_installed("eval-dinov2"):
+        try:
+            chk = check(out.parent, out, {"cast": [{"id": m["id"]} for m, _ in people]}, emit, fps=1, cancel=cancel)
+            res["similarity"] = {n: c.get("median") for n, c in (chk.get("characters") or {}).items()}
+        except Exception as e:  # noqa: BLE001 - la medida es opcional
+            res["similarity_error"] = str(e)[:200]
     return res
 
 
@@ -273,7 +423,8 @@ def pad_audio(path: Path, min_s: float) -> float:
 
 def prepare(job: Path, block: dict, *, prompt: str, st: dict, prepared: Path, end_prepared: Path | None,
             model_id: str | None, engine_name: str, seed: int, max_frames: int, frame_rule: str,
-            emit: Emit, cancel: threading.Event | None) -> dict:
+            emit: Emit, cancel: threading.Event | None, sources: dict | None = None,
+            fit_mode: str = "auto") -> dict:
     """Prepara todo lo de los personajes. Devuelve prompt, extra del motor, fotogramas y traza."""
     trace: dict = {"request": block}
     fps = st["fps"]
@@ -282,14 +433,21 @@ def prepare(job: Path, block: dict, *, prompt: str, st: dict, prepared: Path, en
         model_id = model_id or "demo"
     composed = {}
     if block["integrar"]:
-        composed = compose_frames(job, block, block["lang"], prepared, end_prepared, st["width"], st["height"], seed,
-                                  emit, cancel)
+        srcs = sources or {"inicio": prepared, "final": end_prepared}
+        composed, composed_hq = compose_frames(job, block, block["lang"], srcs, st["width"], st["height"],
+                                               fit_mode, seed, emit, cancel)
         if composed.get("inicio"):
             prepared = composed["inicio"]
         if composed.get("final"):
             end_prepared = composed["final"]
         trace["composed"] = {k: v.name for k, v in composed.items()}
+        trace["composed_hq"] = {k: v.name for k, v in composed_hq.items()}
     emit({"phase": "plan", "message": "Planificando la escena con los personajes…"})
+    if choose_pipeline(block, model_id)[0] == "ic-lora" and frames < INGREDIENTS_MIN_FRAMES:
+        new = min(max_frames, INGREDIENTS_MIN_FRAMES)
+        emit({"phase": "plan", "log": f"La hoja de referencia (Ingredients) necesita al menos {INGREDIENTS_MIN_FRAMES} "
+                                      f"fotogramas: el vídeo se alarga a {new / fps:.1f} s."})
+        frames = new
     pl = plan_for(block, prompt, frames / fps, frames, fps, model_id)
     extra: dict = {"pipeline": pl["pipeline"]}
     if pl["pipeline"] == "generate":
@@ -318,7 +476,9 @@ def prepare(job: Path, block: dict, *, prompt: str, st: dict, prepared: Path, en
         extra["sheet"] = str(job / sheet["file"])
         extra["ic_lora"] = str(manifest.model_path(INGREDIENTS_ID) / manifest.model(INGREDIENTS_ID)["file"]) \
             if engine_name != "demo" else "demo"
+        extra["ic_topology"] = block.get("topologia") or "standard"
         trace["sheet"] = sheet
+        trace["ic_topology"] = extra["ic_topology"]
     for w in pl["warnings"]:
         emit({"phase": "plan", "log": "Aviso: " + w})
     trace["plan"] = pl

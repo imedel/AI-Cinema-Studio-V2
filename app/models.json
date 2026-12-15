@@ -589,7 +589,8 @@
         "i2v",
         "audio",
         "end_frame",
-        "flf"
+        "flf",
+        "characters"
       ],
       "presets": {
         "draft": {
@@ -612,6 +613,15 @@
           "frames": 33,
           "mode": "distilled",
           "low_ram": true
+        },
+        "personaje": {
+          "width": 768,
+          "height": 448,
+          "frames": 121,
+          "mode": "distilled",
+          "low_ram": true,
+          "untested": true,
+          "source": "Tamaño y duración de entrenamiento de la IC-LoRA Ingredients de LTX-2.5 (768×448, 121 fotogramas, 24 fps): https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients"
         }
       },
       "max_frames": 481,
@@ -693,7 +703,8 @@
       "capabilities": [
         "i2v",
         "end_frame",
-        "flf"
+        "flf",
+        "characters"
       ],
       "presets": {
         "draft": {

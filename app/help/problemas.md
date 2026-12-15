@@ -64,6 +64,11 @@ Si algo falla, el mensaje en pantalla suele decir el motivo. Si no basta, los re
 | Aparecen palabras en español dentro de un texto en inglés | Las acciones e interacción se copian tal cual | Escríbelas en el idioma del texto (inglés por defecto). |
 | «El motor terminó con error (código 1)» y en el registro `ffprobe not found on PATH` | El ffmpeg portátil de ASCV2 no incluía `ffprobe`, que LTX usa para leer la hoja de referencia (*Ingredients*). Fallaba en 2.2.0 y 2.2.1 | Actualiza a la **2.2.2**: crea `runtime/bin/ffprobe` sola al abrir ASCV2 y antes de cada vídeo. No hace falta Homebrew. Mientras tanto, elige *Fotogramas + descripción* en *Coherencia de los personajes*. |
 | «Comprobar la coherencia» desactivada: «necesita DINOv2» | DINOv2-small no está instalado (antes de la 2.2.2 no aparecía en el Gestor de modelos) | Pulsa **Descargar DINOv2-small · 0,1 GB** junto a la casilla, o descárgalo en el *Gestor de modelos*. |
+| La cara se deforma o sale otra persona | Cara pequeña para la resolución, modo destilado a media resolución, clip largo o sin hoja de referencia | Pulsa **★ Aplicar recomendaciones**. Usa un plano medio o un primer plano, compón con vista previa y pide *Otra versión* hasta que sea él. Explicación en [Personaje fiel](#/ayuda/fidelidad). |
+| La ropa cambia entre el principio y el final | Cada fotograma se componía por separado | Activa **Vestuario fijo** (2.3) y escribe la ropa en el *aspecto en inglés* del avatar. |
+| Aviso de carga con la resolución *Personaje* | 768×448 con la hoja no está medido en 24 GB | Cierra otras apps. Si se queda sin memoria, elige *Dos etapas con la hoja también en el refinado* o la estándar, o la resolución Alta. |
+| «Los personajes necesitan el motor LTX» en el Estudio | El motor elegido es Wan | Elige LTX en *Motor* o pulsa **★ Aplicar recomendaciones**. |
+| El vídeo dura 5 s aunque pedí menos | La hoja *Ingredients* necesita al menos 121 fotogramas | Es lo esperado. Para clips más cortos usa *Fotogramas + descripción*. |
 | Falta memoria con la hoja de referencia | LTX-2.5 + IC-LoRA pide más memoria | Activa *Ahorro de memoria*, usa *Borrador*, baja duración o resolución, o cambia a *Fotogramas + descripción*. |
 
 ## Proyectos y carpetas

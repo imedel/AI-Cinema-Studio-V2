@@ -134,3 +134,21 @@
     — https://www.rfc-editor.org/rfc/rfc9111 · MDN, «HTTP caching: cache busting»
     — https://developer.mozilla.org/en-US/docs/Web/HTTP/Caching#cache_busting. Base de la corrección de la 2.2.1
     (huella de versión en las URL de `app.js`/`styles.css` y revalidación de `/static`).
+
+## Versión 2.3: personaje fiel
+
+44. HaCohen, Y. et al. *LTX-Video: Realtime Video Latent Diffusion*, arXiv:2501.00103 (2024): VAE con
+    compresión espacial 32×32 y temporal ×8 (1:192). Base del cálculo de «celdas latentes por cara» del
+    asesor (`ascv2/fidelity.py`) y de la recomendación de planos medios o primeros planos.
+45. Lightricks. Ficha de *LTX-2.5-22b-IC-LoRA-Ingredients* (secciones *Model Details*, *Control Signal
+    Requirements*, *How It Works*, *Recommended Settings*, *Tips*): entrenada a 768×448, 121 fotogramas, 24 fps;
+    referencia en bucle ≥ 121 fotogramas; texto en dos partes `Reference sheet: … / Generated video: …`;
+    «bigger panels carry over better»; `first_frame_conditioning_p` 0.0 en el entrenamiento.
+    Flujo oficial de ComfyUI `LTX-2.5_ICLoRA_Ingredients_Single_Stage_Distilled.json`
+    (https://github.com/Lightricks/ComfyUI-LTXVideo, `example_workflows/2.5/`).
+46. ltx-2-mlx (commit `fb838fb`): `ic-lora --help` (`--single-stage`: una pasada a resolución completa con
+    la referencia en todos los pasos; `--stage-2-ic-lora`: el refinado conserva la IC-LoRA y la referencia,
+    como upstream; por defecto el refinado recarga el modelo limpio y no ve la referencia) y `CLAUDE.md`,
+    «Static-scene I2V recipe (preserve identity)» (los modos `generate` usan la imagen como inicio y derivan
+    hacia el texto a partir de ~4 s) y «Multi-Anchor I2V» (`--two-stage` respeta las anclas con más
+    fidelidad que `--distilled`).

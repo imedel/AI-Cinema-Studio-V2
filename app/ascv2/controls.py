@@ -95,6 +95,22 @@ def aspect_size(aspect: str | None, img_w: int, img_h: int, base_w: int, base_h:
     return w, h
 
 
+def trained_size(aspect: str | None, img_w: int, img_h: int, pw: int, ph: int, multiple: int) -> tuple[int, int]:
+    """2.3 · Tamaño de un preajuste «de entrenamiento» (p. ej. 768×448 de Ingredients).
+
+    Si la proporción pedida está a menos de un 10 % de la del preajuste (o de su versión vertical),
+    se usa exactamente ese tamaño: el modelo da lo mejor en el tamaño con el que se entrenó. Si no,
+    el área del preajuste con la proporción pedida (como el resto de resoluciones).
+    """
+    w, h = aspect_size(aspect, img_w, img_h, pw, ph, multiple)
+    spec = aspects().get(aspect or "auto") or {}
+    r = spec["ratio"][0] / spec["ratio"][1] if spec.get("ratio") else img_w / img_h  # la pedida, no la redondeada
+    for tw, th in ((pw, ph), (ph, pw)):
+        if abs(r / (tw / th) - 1) <= 0.10:
+            return tw, th
+    return w, h
+
+
 def memory_risk(engine_name: str, width: int, height: int, frames: int) -> dict:
     """Carga relativa frente a la mayor configuración predefinida del motor."""
     spec = manifest.engine(engine_name)
@@ -103,7 +119,8 @@ def memory_risk(engine_name: str, width: int, height: int, frames: int) -> dict:
     def tokens(w: int, h: int, f: int) -> int:
         return math.ceil(w / sdiv) * math.ceil(h / sdiv) * ((int(f) - 1) // tdiv + 1)
 
-    ref = max(tokens(p["width"], p["height"], p["frames"]) for p in spec["presets"].values())
+    # 2.3: los preajustes marcados «untested» (p. ej. «personaje» de LTX) no cuentan como «probado»
+    ref = max(tokens(p["width"], p["height"], p["frames"]) for p in spec["presets"].values() if not p.get("untested"))
     t = tokens(width, height, frames)
     ratio = t / ref if ref else 1.0
     if ratio <= 1.05:

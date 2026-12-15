@@ -162,6 +162,44 @@ def compose_prompt(descs: list[str], where: str) -> str:
             "their reference image. No text.")
 
 
+# 2.3 · composición de alta fidelidad -------------------------------------------------------------
+HQ_AREA = 1024 * 1024  # ≈1 MP: la escala nativa de FLUX (BFL entrena y documenta FLUX en torno a 1 MP)
+HQ_MULT = 16  # el VAE de FLUX.2 reduce ×8 y el transformer agrupa 2×2: lados múltiplos de 16
+REFS_PER_PERSON = 3  # base + 3 referencias = las 4 imágenes por edición
+
+
+def hq_size(width: int, height: int, area: int = HQ_AREA, mult: int = HQ_MULT) -> tuple[int, int]:
+    """Tamaño de ≈1 MP con la proporción del vídeo (para componer sin perder detalle)."""
+    r = width / height
+    w = int(round((area * r) ** 0.5 / mult)) * mult
+    h = int(round((area / r) ** 0.5 / mult)) * mult
+    return max(w, 256), max(h, 256)
+
+
+def compose_one_prompt(desc: str, n_refs: int, where: str, *, keep_others: bool = False,
+                       outfit_image: int | None = None) -> str:
+    """Texto para colocar UNA persona con varias vistas de referencia (2.3).
+
+    Varias vistas de la misma persona dan más información de identidad que una sola (DreamBooth usa
+    3–5 imágenes; PhotoMaker apila varias fotos del mismo ID): por eso se coloca un personaje por
+    pasada con hasta 3 referencias suyas.
+    """
+    refs = "image 2" if n_refs == 1 else f"images 2 to {n_refs + 1} (the same person seen from different angles)"
+    txt = (f"Place the person shown in {refs} ({desc}) naturally into the scene of image 1, {where}. "
+           "Keep the scene of image 1 exactly as it is: same background, objects, lighting, camera angle, framing "
+           "and colours. Realistic scale, perspective, contact shadows and lighting on the added person. The added "
+           "person must have exactly the same face, facial features, skin tone, hairstyle, hair colour and body "
+           "shape as in the reference images, sharp and detailed, not stylised.")
+    if outfit_image:
+        txt += (f" Their clothing, accessories and hairstyle must match image {outfit_image} exactly "
+                "(same garments, colours and patterns).")
+    else:
+        txt += " Same clothing as in the reference images."
+    if keep_others:
+        txt += " Keep any person already in image 1 unchanged."
+    return txt + " No text."
+
+
 def create_portrait(cid: str, seed: int = 42, log: Log = lambda _m: None,
                     cancel: threading.Event | None = None) -> dict:
     from ascv2 import characters as chars

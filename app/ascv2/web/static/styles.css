@@ -231,3 +231,12 @@ dialog.modal::backdrop { background: rgba(5,6,10,.72); backdrop-filter: blur(3px
 .audiobox summary { cursor: pointer; }
 .subprev { position: relative; background: #000; border-radius: 6px; height: 64px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 8px; font-weight: 650; text-shadow: 0 0 3px #000, 0 0 6px #000; }
 .drop.small { min-height: 96px; padding: 14px; }
+
+/* 2.3 · opciones recomendadas para un personaje fiel */
+.rec { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border-radius: 999px; font-size: .75rem; font-weight: 600; color: #fde68a; background: rgba(245,158,11,.14); border: 1px solid rgba(245,158,11,.45); white-space: nowrap; }
+.recs { border: 1px solid rgba(245,158,11,.35); background: linear-gradient(180deg, rgba(245,158,11,.06), transparent); border-radius: var(--radius-sm); padding: 12px 14px; }
+.reclist { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
+.reclist li { display: grid; grid-template-columns: 34px 1fr; gap: 8px; align-items: start; }
+.reclist li.rec-ok { opacity: .8; }
+.reclist li.rec-unavailable { opacity: .75; }
+.compose { border: 1px dashed var(--border-2); border-radius: var(--radius-sm); padding: 10px 12px; }

@@ -15,6 +15,7 @@ Es la base de «Fotograma a fotograma» (Fase 2): vídeo del fotograma 1 al 2.
   y los dos fotogramas como anclas ``--image``. Con ``LTX2_LORA_MODE=unfused``: en paquetes
   cuantizados, fusionar la LoRA en los pesos int8 pierde casi toda su actualización (docs de
   ltx-2-mlx, «LoRA mode»).
+  2.3: ``--single-stage`` o ``--stage-2-ic-lora`` según ``req.extra["ic_topology"]``.
 * ``a2v``: ``a2v --distilled`` guiado por la pista de diálogo (sincronía labial) con los dos
   fotogramas como anclas; el vídeo final lleva esa misma pista.
 
@@ -74,10 +75,15 @@ class LTXEngine(Engine):
         if pipeline == "ic-lora":
             if not (req.extra.get("ic_lora") and req.extra.get("sheet")):
                 raise ValueError("Faltan la IC-LoRA o la hoja de referencia")
+            # 2.3: cómo se refina con la hoja (cast_pipeline.TOPOLOGIES). Las dos opciones existen en
+            # ltx-2-mlx ``ic-lora --help``: --single-stage (resolución completa, hoja en todos los pasos)
+            # y --stage-2-ic-lora (el refinado conserva la IC-LoRA y la hoja, como upstream).
+            topo = {"single": ["--single-stage"], "stage2": ["--stage-2-ic-lora"]}.get(
+                req.extra.get("ic_topology") or "standard", [])
             return [self.cli(), "ic-lora", "--prompt", req.prompt, "--model", str(req.model_dir),
                     "--lora", str(req.extra["ic_lora"]), "1.0",
                     "--video-conditioning", str(req.extra["sheet"]), "1.0", "--loop-still-references",
-                    *self._anchors(req), *self._common_tail(req)]
+                    *topo, *self._anchors(req), *self._common_tail(req)]
         mode = req.extra.get("mode", "distilled")
         cmd = [
             self.cli(), "generate",

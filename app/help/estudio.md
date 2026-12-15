@@ -11,6 +11,26 @@ El **Estudio** convierte **una foto** en un vídeo. La pantalla tiene dos column
 - **Consejos**: foto nítida, bien iluminada y con el sujeto completo. Evita textos y logotipos pequeños: los modelos de vídeo los deforman.
 - ASCV2 guarda una copia en el proyecto (`input.*`) y la versión ajustada al tamaño del modelo (`input_prepared.png`).
 
+## 🎭 Personaje en la imagen (2.3, opcional)
+
+Pon **uno de tus avatares** dentro de la foto y que sea **él** durante todo el vídeo, sin deformarse.
+
+![Elegir el avatar y dónde está](img/estudio-personaje.webp)
+
+1. Sube la imagen (bloque 1) y marca **Añadir uno de mis avatares a esta imagen**.
+2. Marca **Usar** en el avatar (hasta 4). En **Dónde está y qué hace** escribe, en el idioma del texto, dónde colocarlo y qué hace: *«sitting on the left sofa, looks at the camera and smiles»*.
+3. Pulsa **✨ Añadir a la imagen (vista previa)**. FLUX.2 [klein] lo coloca a **≈1 megapíxel** con **3 vistas** suyas (frontal, cuerpo entero y tres cuartos), una pasada por personaje, y conserva el resto de la escena. Tarda alrededor de un minuto por personaje.
+
+   ![Vista previa: original y con el personaje](img/estudio-vista-previa.webp)
+
+4. Compara la **original** con la **compuesta**. Si tienes DINOv2, verás el **parecido** con sus fotos: sirve para elegir entre versiones (más alto, más fiel). Si la cara no es la suya, pulsa **Otra versión** (otra semilla). Si ninguna convence, añade vistas al avatar.
+5. Pulsa **✓ Usar esta imagen para el vídeo**. Esa imagen pasa a ser la del vídeo. **↩ Volver a la imagen original** deshace el cambio.
+6. Revisa el panel **★ Opciones recomendadas** y pulsa **★ Aplicar recomendaciones**. Por ejemplo: motor LTX, hoja de referencia, *una pasada a resolución completa*, resolución *Personaje* 768×448 y 5 s. Todo se explica en [Personaje fiel](#/ayuda/fidelidad).
+
+   ![Refinado con la hoja y colocar en la imagen](img/estudio-personaje-opciones.webp)
+
+Con personaje, el texto del bloque 2 es opcional: describe el ambiente o la cámara. ASCV2 añade la descripción del personaje por su aspecto (el modelo no sabe quién es «Ana», pero sí cómo es). Si no quieres vista previa, marca **O colocarlo automáticamente al generar**. Los personajes necesitan el motor **LTX**.
+
 ## 2 · ¿Qué debe pasar? (texto)
 
 Describe **el movimiento**, no la foto: el modelo ya ve lo que hay. Funciona bien la fórmula **sujeto + acción + cámara + ambiente**: «la mujer sonríe y gira la cabeza, la cámara se acerca despacio, luz cálida de atardecer».
@@ -48,6 +68,10 @@ Además, la skill recibe la **duración** del clip (para no pedir más acciones 
 ## 4 · Formato y duración
 
 ![Opciones avanzadas desplegadas](img/estudio-avanzadas.webp)
+
+Con un personaje, la **Resolución** ofrece además **Personaje · 768×448**: el tamaño con el que se entrenó la hoja de referencia *Ingredients*. Junto a la duración y en cada lista aparece **★ recomendado con personaje**.
+
+![Resolución Personaje recomendada](img/estudio-resolucion-personaje.webp)
 
 - **Proporción del vídeo**:
   - *Como la foto*: no recorta nada.

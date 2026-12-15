@@ -195,6 +195,35 @@ H.264 libx264 CRF 18 → `h264_videotoolbox`; HEVC libx265 CRF 20 `hvc1` → `he
   - Opciones: `-select_streams`, `-show_entries` y `-count_frames`.
 - Se llama en el instalador, al arrancar el servidor y en `runner.generate` antes de cada motor real.
 
+### 3.8 Personaje fiel (2.3)
+
+- **`fidelity.recommend`**: asesor puro (sin estado). A partir de flujo, motor, modelo, ajustes resueltos,
+  bloque de personajes y modelos instalados devuelve:
+  - `items` (`id`, `title`, `why`, `state` ok/todo/warn/unavailable, `sources`, `patch`, `action`);
+  - `patch` (lo pendiente) y `best` (lo que la interfaz marca con ★);
+  - `face` (celdas latentes: alto de la primera pasada × fracción de cara / 32).
+  - `POST /api/characters/recommend` lo expone con un bloque «indulgente» (no exige voces ni fotos), para
+    aconsejar también cuando falta algo.
+- **Composición**:
+  - `cast_pipeline.compose_still` hace una pasada de `imagegen.edit` por personaje: base + hasta 3 vistas
+    (`refs_for`: frontal, cuerpo, tres cuartos), o 2 vistas + el fotograma inicial compuesto (*vestuario fijo*).
+  - La base es `fit_image(original, imagegen.hq_size(w, h))` (≈1 MP, lados múltiplos de 16, la proporción
+    del vídeo). El resultado se reduce con `fit_image(…, "crop")` al tamaño del vídeo.
+  - `compose_frames` devuelve `(fotogramas, fotogramas_hq)`. `prepare` recibe `sources` (las copias
+    originales del trabajo) y `fit_mode`.
+  - `compose_preview` es la variante del Estudio: guarda en `_subidas/<imagen>__con_personajes_<semilla>.png`
+    y mide el parecido con `character_check.py` sobre la imagen (si DINOv2 está instalado).
+- **Ingredients**:
+  - `plan_for` envuelve el texto global en `ingredients_prompt` (paneles descritos desde
+    `characters.sheet_refs`, que también usa `build_sheet`).
+  - `prepare` sube `frames` a `INGREDIENTS_MIN_FRAMES` (121).
+  - `extra["ic_topology"]` (`single` | `stage2` | `standard`) se traduce en `LTXEngine.command` a
+    `--single-stage` o `--stage-2-ic-lora`, y se guarda en la traza para regenerar.
+- **Resolución `personaje`**: `controls.trained_size` usa exactamente 768×448 (o 448×768) si la proporción
+  pedida está a ≤ 10 % de la del preajuste. `memory_risk` ignora los preajustes `untested` como referencia.
+- **Personajes en el Estudio**: `_params_from_body` acepta `characters` en `i2v`. `api_generate` y
+  `runner.generate` exigen la capacidad `characters` del motor (LTX y demo).
+
 ## 4. Trazabilidad (`video.json`)
 
 `ascv2_version`, `workflow` (`i2v` o `flf`), motor y preset; `model` (id, repo, **commit de los pesos**, cuantización); software

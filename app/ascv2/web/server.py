@@ -133,7 +133,7 @@ def _characters_models() -> dict:
     from ascv2 import cast_pipeline, imagegen
 
     return {"flux": imagegen.available(), "ingredients": manifest.is_installed(cast_pipeline.INGREDIENTS_ID),
-            "dino": manifest.is_installed("eval-dinov2")}
+            "dino": manifest.is_installed("eval-dinov2"), "ltx25": manifest.is_installed("ltx25-q8")}
 
 
 def _voices_models() -> dict:
@@ -527,9 +527,7 @@ def _params_from_body(b: dict, require_prompt: bool = True) -> GenParams:
     img = _upload_path(b.get("upload"))
     if img is None:
         raise HTTPException(400, "Elige una imagen" if b.get("workflow") != "flf" else "Elige el fotograma inicial")
-    characters = _characters_from_body(b.get("characters")) if b.get("workflow") == "flf" else None
-    if b.get("characters") and b.get("workflow") != "flf":
-        raise HTTPException(400, "Los personajes son para «Fotograma a fotograma»")
+    characters = _characters_from_body(b.get("characters"))  # 2.3: también en el Estudio
     if require_prompt and not (b.get("prompt") or "").strip() and not characters:
         raise HTTPException(400, "Escribe qué quieres que pase en el vídeo")
     cfg = config.load()
@@ -704,6 +702,9 @@ async def api_generate(request: Request):
     name = _engine_for(p)
     if p.workflow == "flf" and "flf" not in manifest.engine(name).get("capabilities", []):
         raise HTTPException(400, "«Fotograma a fotograma» necesita el motor LTX")
+    if p.characters and "characters" not in manifest.engine(name).get("capabilities", []):
+        raise HTTPException(400, "Los personajes necesitan el motor LTX: elígelo en «Motor» (o pulsa «Aplicar "
+                                 "recomendaciones»)")
     try:  # errores de rango antes de encolar
         await run_in_threadpool(resolved_settings, p, name)
     except GenerationError as e:
@@ -1345,8 +1346,8 @@ async def _json_dict(request: Request) -> dict:
 
 @app.get("/api/characters")
 def characters_list():
+    from ascv2 import cast_pipeline, scene_plan
     from ascv2 import characters as chars
-    from ascv2 import scene_plan
 
     try:
         lst, err = chars.list_characters(), None
@@ -1354,7 +1355,7 @@ def characters_list():
         lst, err = [], str(e)
     return {"characters": lst, "folder": chars.folder_status(), "folder_error": err, "catalog": chars.catalog(),
             "models": _characters_models(), "entradas": scene_plan.ENTRADAS, "voice_modes": scene_plan.VOICE_MODES,
-            "identity_modes": scene_plan.IDENTITY_MODES}
+            "identity_modes": scene_plan.IDENTITY_MODES, "topologies": cast_pipeline.TOPOLOGIES}
 
 
 # --- 2.2.1 · carpeta fija de avatares -----------------------------------------------------------------
@@ -1417,7 +1418,7 @@ async def characters_plan(request: Request):
     if not block:
         raise HTTPException(400, "Elige al menos un personaje")
     est = {k: v for k, v in b.items() if k not in ("characters", "audio", "subtitles")}
-    est["workflow"] = "flf"
+    est["workflow"] = "flf" if b.get("workflow", "flf") == "flf" else "i2v"
     p = _params_from_body(est, require_prompt=False)
     name = _engine_for(p)
     try:
@@ -1431,6 +1432,97 @@ async def characters_plan(request: Request):
     except (cast_pipeline.CastError, chars.CharacterError) as e:
         raise HTTPException(400, str(e)) from e
     return {"plan": pl, "frames": st["frames"], "duration_s": st["duration_s"], "model": model_id}
+
+
+# --- 2.3 · fidelidad de personajes: recomendaciones y composición con vista previa -----------------
+
+def _lenient_block(raw) -> dict:
+    """Bloque de personajes sin las validaciones que impiden aconsejar (p. ej. voces sin modelo)."""
+    raw = raw if isinstance(raw, dict) else {}
+    cast = [c for c in (raw.get("cast") or []) if isinstance(c, dict) and c.get("id")][:8]
+    return {"cast": [{"id": str(c["id"])} for c in cast], "voz": raw.get("voz") or "ninguna",
+            "identidad": raw.get("identidad") or "auto", "integrar": bool(raw.get("integrar")),
+            "comprobar": bool(raw.get("comprobar")), "topologia": raw.get("topologia") or "standard",
+            "vestuario": bool(raw.get("vestuario", True))}
+
+
+@app.post("/api/characters/recommend")
+async def characters_recommend(request: Request):
+    """Opciones recomendadas para un personaje fiel (se marcan con ★ en la interfaz; el usuario elige)."""
+    from ascv2 import fidelity
+
+    b = await _json_dict(request)
+    est = {k: v for k, v in b.items() if k not in ("characters", "audio", "subtitles")}
+    if not est.get("upload"):
+        raise HTTPException(400, "Elige una imagen")
+    p = _params_from_body(est, require_prompt=False)
+    name = _engine_for(p)
+    try:
+        st = await run_in_threadpool(resolved_settings, p, name)
+    except GenerationError as e:
+        raise HTTPException(400, str(e)) from e
+    model_id = manifest.engine_model(name, p.model_id) if name != "demo" else None
+    return fidelity.recommend(workflow=p.workflow, engine=name, model_id=model_id, st=st,
+                              block=_lenient_block(b.get("characters")), composed=bool(b.get("composed")))
+
+
+@app.post("/api/characters/compose")
+async def characters_compose(request: Request):
+    """Estudio: coloca uno o varios personajes en la imagen con FLUX.2 (≈1 MP) y devuelve la vista previa.
+
+    La imagen compuesta se guarda como una subida más: si te convence, el Estudio la usa como imagen del
+    vídeo; si no, pide otra versión (otra semilla) o vuelve a la original.
+    """
+    from ascv2 import cast_pipeline, imagegen
+
+    b = await _json_dict(request)
+    src = _upload_path(b.get("upload"))
+    if src is None:
+        raise HTTPException(400, "Elige primero una imagen")
+    if not imagegen.available():
+        raise HTTPException(400, "Hace falta FLUX.2 [klein] 4B (Gestor de modelos, ≈16 GB, sin cuenta)")
+    cast = b.get("cast") or []
+    if not isinstance(cast, list) or not cast:
+        raise HTTPException(400, "Elige al menos un personaje")
+    est = {k: v for k, v in b.items() if k in ("upload", "engine", "preset", "aspect", "resolution", "fit_mode",
+                                               "width", "height")}
+    est["workflow"] = "i2v"
+    p = _params_from_body(est, require_prompt=False)
+    name = _engine_for(p)
+    try:
+        st = await run_in_threadpool(resolved_settings, p, name)
+    except GenerationError as e:
+        raise HTTPException(400, str(e)) from e
+    seed = b.get("seed")
+    seed = int(seed) if isinstance(seed, int) and 0 <= seed < 2**31 else int(time.time()) % 2**31
+    stem = Path(src.name).stem.split("__con_")[0][:60]
+    out = _uploads() / f"{stem}__con_personajes_{seed}.png"
+
+    def run(task: Task):
+        try:
+            info = cast_pipeline.compose_preview(src, cast, out, width=st["width"], height=st["height"],
+                                                 fit_mode=p.fit_mode, seed=seed,
+                                                 emit=lambda d: task.update(**{k: v for k, v in d.items()
+                                                                               if k in ("message", "log")}),
+                                                 cancel=task.cancel)
+        except cast_pipeline.CastError as e:
+            raise RuntimeError(str(e)) from e
+        return {**info, "upload": out.name, "url": f"/files/_subidas/{out.name}", "original": src.name}
+
+    try:  # errores claros antes de encolar
+        for c in cast:
+            from ascv2 import characters as chars
+
+            m = chars.get(str((c or {}).get("id") or ""))
+            if not m.get("refs"):
+                raise HTTPException(400, f"«{m['name']}» no tiene imágenes de referencia")
+    except Exception as e:  # noqa: BLE001
+        if isinstance(e, HTTPException):
+            raise
+        raise HTTPException(400, str(e)) from e
+    return _task_view(manager().submit("compose", "Añadir personaje a la imagen",
+                                       lambda t: _with_release(t, lambda: run(t)), lane="gpu",
+                                       meta={"kind": "compose", "prompt": "personaje en la imagen"}))
 
 
 @app.get("/api/characters/{cid}")

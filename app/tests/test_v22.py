@@ -350,12 +350,13 @@ def test_ingredients_exige_ltx25(client, tmp_path):
     assert r.status_code == 400 and "LTX-2.5" in r.json()["detail"]
 
 
-def test_personajes_solo_en_fotograma_a_fotograma(client, tmp_path):
+def test_personajes_solo_con_motor_que_los_admite(client, tmp_path):
+    # 2.3: los personajes también van en el Estudio, pero solo con motores con capacidad «characters» (LTX)
     ana = _character_with_ref(client, tmp_path, "Ana")
     a = _upload(client, make_image(tmp_path / "a.png"))
-    r = client.post("/api/generate", headers=H, json={"upload": a, "prompt": "x", "engine": "demo",
+    r = client.post("/api/generate", headers=H, json={"upload": a, "prompt": "x", "engine": "fastwan",
                                                     "characters": {"cast": [{"id": ana}]}})
-    assert r.status_code == 400
+    assert r.status_code == 400 and "LTX" in r.json()["detail"]
 
 
 # --- idioma del texto mejorado ---------------------------------------------------------------------

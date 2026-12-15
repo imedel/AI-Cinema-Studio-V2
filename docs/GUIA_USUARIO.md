@@ -174,6 +174,21 @@ Con el instalador (método clásico):
    instalador, en `logs/instalacion.log` (o en `$TMPDIR/ascv2-instalacion.log` si falló antes de
    encontrar la carpeta).
 
+## 7 bis. Novedades de la 2.3: personaje fiel
+
+- **Estudio → Personaje en la imagen**: marca *Añadir uno de mis avatares*, elige el avatar y escribe dónde
+  está y qué hace. Pulsa **✨ Añadir a la imagen (vista previa)**. Si la cara no es la suya, pide **Otra
+  versión**. Cuando te convenza, pulsa **✓ Usar esta imagen para el vídeo**.
+- **★ Opciones recomendadas** (Estudio y Fotograma a fotograma): un panel explica qué opciones mantienen
+  mejor la identidad. Cada control lleva una **★** junto a la recomendada. **★ Aplicar recomendaciones** las
+  elige por ti, y puedes cambiarlas.
+- Con la hoja *Ingredients*:
+  - resolución **Personaje 768×448** y **5 s** (el tamaño y la duración con los que se entrenó);
+  - **Refinado con la hoja**: una pasada a resolución completa, el flujo oficial de Lightricks. Tarda en
+    torno al doble.
+- **Vestuario fijo** en Fotograma a fotograma: el final se compone mirando el inicial.
+- Explicación completa, con fuentes y límites, en la ayuda **Personaje fiel**.
+
 ## 8. Novedades de la 2.2.2
 
 - Corregido el error «El motor terminó con error (código 1)» al usar personajes con la **hoja de referencia**

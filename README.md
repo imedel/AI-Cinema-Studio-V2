@@ -1,4 +1,4 @@
-# AI Studio Cinema V2 (ASCV2) · versión 2.2.2
+# AI Studio Cinema V2 (ASCV2) · versión 2.3.0
 
 **Animar una foto a partir de un texto (Image-to-Video) y crear vídeos que van de un fotograma a
 otro, 100 % en local, en un Mac con Apple Silicon.**
@@ -18,6 +18,10 @@ referencia y coherencia de identidad (IC-LoRA *Ingredients*, DINOv2); idioma de 
 avatar siempre visible en «Fotograma a fotograma» y la interfaz se renueva sola tras actualizar (sin caché vieja).
 *Versión 2.2.2*: corregida la hoja de referencia de LTX (faltaba `ffprobe`) y DINOv2 se puede descargar desde el
 Gestor de modelos y desde Personajes.
+*Versión 2.3*: **personaje fiel**. En el Estudio puedes añadir un avatar a tu imagen con vista previa: FLUX.2 a
+≈1 megapíxel con 3 vistas. La hoja *Ingredients* se usa como se entrenó (768×448, 5 s, texto en dos partes,
+una pasada a resolución completa). Las opciones que mejor mantienen la identidad aparecen marcadas con
+**★ Recomendado** y se aplican con un botón.
 Ver [CHANGELOG](CHANGELOG.md).
 
 ```
@@ -145,6 +149,17 @@ Todas están verificadas contra el código fuente de las librerías en los commi
 
 ## 4. Estado de las pruebas
 
+- **2.3.0**: 145 pruebas automáticas. La nueva `test_v23.py` comprueba:
+  - las recomendaciones con y sin hoja, voces guardadas y motor Wan, y que cada una cita su fuente;
+  - las celdas latentes por cara;
+  - el tamaño de entrenamiento 768×448 y el aviso de memoria;
+  - las topologías `--single-stage` y `--stage-2-ic-lora`;
+  - el texto en dos partes y los 121 fotogramas de *Ingredients*;
+  - la composición a ≈1 MP con 3 vistas y vestuario fijo;
+  - la API de recomendaciones, el personaje en el Estudio y la composición con vista previa.
+
+  Interfaz comprobada con Playwright: personaje en el Estudio, vista previa, «Usar esta imagen», ★ y «Aplicar
+  recomendaciones» (768×448, 121 fotogramas, una pasada), y Fotograma a fotograma con vestuario fijo.
 - **2.2.2**: 134 pruebas automáticas. La nueva `test_v222.py` comprueba:
   - `ffprobe_lite` frente a la llamada exacta de ltx-2-mlx (H.264 con audio, NTSC, PNG);
   - el lanzador en `runtime/bin`: idempotente, no pisa un ffprobe real y usa rutas relativas;

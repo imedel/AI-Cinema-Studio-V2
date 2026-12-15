@@ -374,7 +374,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="fotograma a fotograma: vídeo del --image al --end-image (Fase 2, LTX, mín. 5 s)")
     s.add_argument("--end-strength", type=float, default=1.0, help="fidelidad al fotograma final (1.0 alta, 0.7 media)")
     s.add_argument("--aspect", default="auto", help="auto, 16:9, 9:16, 1:1, 4:5, 2:3 o 21:9")
-    s.add_argument("--resolution", choices=["smoke", "draft", "final"], help="área de otro preset")
+    s.add_argument("--resolution", choices=["smoke", "draft", "final", "personaje"], help="área de otro preset (personaje: 768×448 de LTX, 2.3)")
     s.add_argument("--duration", type=float, help="segundos (se ajusta a la regla de fotogramas del motor)")
     s.add_argument("--export", action="append", default=[], help="formato extra (p. ej. h264@1080); repetible")
     s.add_argument("--mode", choices=["distilled", "two-stage", "one-stage", "two-stages-hq"], help="solo LTX")

@@ -2,18 +2,21 @@
 
 // 2.2.1: versión de esta interfaz. Si el servidor es de otra versión (el navegador guardó un app.js viejo
 // tras actualizar), se recarga una vez para coger la interfaz nueva.
-const APP_VERSION = "2.2.2";
+const APP_VERSION = "2.3.0";
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const view = $("#view");
 const S = {
   status: null,
   studio: { preset: "draft", engine: "", upload: null, uploadUrl: null, task: null, result: null,
-    audio: { on: false, source: "voice", mode: "replace", fit: "extend", volume: 1 }, subs: { on: false, source: "auto", burn: true }, saveTo: null },
+    audio: { on: false, source: "voice", mode: "replace", fit: "extend", volume: 1 }, subs: { on: false, source: "auto", burn: true }, saveTo: null,
+    // 2.3 · personaje en la imagen del Estudio (vista previa con FLUX.2) y recomendaciones
+    cast: { on: false, items: [], dialogo: [], interaccion: "", voz: "ninguna", identidad: "auto", integrar: false, comprobar: false, topologia: "single", vestuario: true },
+    compose: { task: null, result: null, original: null, used: false } },
   voices: null,
   flf: { flf: true, preset: "draft", upload: null, uploadUrl: null, endUpload: null, endUrl: null, endStrength: 1.0, task: null, result: null,
     // 2.2 · personajes en la escena
-    cast: { on: false, items: [], dialogo: [], interaccion: "", voz: "ltx", identidad: "auto", integrar: false, comprobar: false } },
+    cast: { on: false, items: [], dialogo: [], interaccion: "", voz: "ltx", identidad: "auto", integrar: false, comprobar: false, topologia: "single", vestuario: true } },
   chars: null,
 };
 
@@ -395,7 +398,7 @@ const NEG_SUGGEST = "borroso, deformado, manos deformes, parpadeo, saltos, baja 
 const FMT = { data: null };
 async function formatsCatalog() { if (!FMT.data) FMT.data = await api("/api/formats"); return FMT.data; }
 const fmtNum = (v, d = 1) => Number(v).toLocaleString("es-ES", { minimumFractionDigits: d, maximumFractionDigits: d });
-const resLabel = { smoke: "Baja", draft: "Media", final: "Alta" };
+const resLabel = { smoke: "Baja", draft: "Media", final: "Alta", personaje: "Personaje" };
 const LTX_MODES = [
   ["", "Destilado (rápido, recomendado)", "8 + 3 pasos fijos. El único modo de LTX-2.3 int4 y el más rápido en 24 GB."],
   ["two-stage", "Dos etapas", "Genera a media resolución y la sube. Algo más de detalle; tarda bastante más."],
@@ -420,9 +423,11 @@ function settingsHtml(ss, cat) {
   const recSteps = preset.steps; const recGuide = typeof preset.guide_scale === "string" ? parseFloat(preset.guide_scale) : preset.guide_scale;
   const guideC = ctr.guide_scale;
   const exportsSel = new Set(ss.exports || st.config.default_exports || []);
-  const resOpts = ["smoke", "draft", "final"].filter((k) => e.presets[k]).map((k) => {
+  const resKeys = ["smoke", "draft", "final"].concat(castActive(ss) || ss.resolution === "personaje" ? ["personaje"] : []);
+  const resOpts = resKeys.filter((k) => e.presets[k]).map((k) => {
     const p = e.presets[k]; const rec = k === ss.preset;
-    return `<option value="${k}" ${(ss.resolution || ss.preset) === k ? "selected" : ""}>${resLabel[k]} · área de ${p.width}×${p.height}${rec ? " (recomendado para este modo)" : ""}</option>`;
+    const txt = k === "personaje" ? `Personaje · ${p.width}×${p.height} (el de Ingredients)` : `${resLabel[k]} · área de ${p.width}×${p.height}${rec ? " (recomendado para este modo)" : ""}`;
+    return `<option value="${k}" data-base="${esc(txt)}" ${(ss.resolution || ss.preset) === k ? "selected" : ""}>${esc(txt)}</option>`;
   }).join("");
   return `
     <h2>4 · Formato y duración</h2>
@@ -432,7 +437,7 @@ function settingsHtml(ss, cat) {
       <p class="small muted" style="margin:6px 0 0">${esc(asp.help)}${asp.networks.length ? `<br><b>Encaja en:</b> ${asp.networks.map(esc).join(" · ")}` : ""}</p></div>
     <div><label for="dur">Duración: <b id="durval">${fmtNum(frames / lim.fps)} s</b> <span class="faint">(${frames} fotogramas a ${lim.fps} fps)</span></label>
       <input type="range" id="dur" min="0" max="${nvals}" step="1" value="${idx}">
-      <div class="row between small faint"><span>${fmtNum(lim.min_seconds)} s</span><span>máximo del modelo: ${fmtNum(lim.max_seconds)} s</span></div>
+      <div class="row between small faint"><span>${fmtNum(lim.min_seconds)} s</span><span id="durrec"></span><span>máximo del modelo: ${fmtNum(lim.max_seconds)} s</span></div>
       <p class="small muted" style="margin:4px 0 0">${ss.flf ? "Mínimo 5 s para que la transición entre los dos fotogramas sea natural." : "Desde 3 s."} ${esc(ctr.limits_source || "")}</p>
       <div id="risk"></div></div>
     <div><label>Formatos de salida <span class="faint">(el MP4 original siempre se guarda)</span></label>
@@ -462,7 +467,7 @@ function settingsHtml(ss, cat) {
         <div class="opt"><label for="fit">Si la foto no tiene la proporción elegida</label>
           <select id="fit"><option value="auto" ${ss.fit === "auto" || !ss.fit ? "selected" : ""}>Automático (recomendado)</option><option value="crop" ${ss.fit === "crop" ? "selected" : ""}>Recortar los bordes</option><option value="pad" ${ss.fit === "pad" ? "selected" : ""}>Rellenar con la propia foto desenfocada</option></select>
           <p class="help">Automático recorta si la diferencia es pequeña (≤ 20 %) y rellena si es grande, para no cortar cabezas ni sujetos.</p></div>
-        ${ek === "ltx" ? `<div class="opt"><label for="ltxmode">Modo LTX</label><select id="ltxmode">${LTX_MODES.map(([v, l]) => `<option value="${v}" ${(ss.mode || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+        ${ek === "ltx" ? `<div class="opt"><label for="ltxmode">Modo LTX</label><select id="ltxmode">${LTX_MODES.map(([v, l]) => `<option value="${v}" data-base="${esc(l)}" ${(ss.mode || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
           <p class="help" id="ltxhelp">${esc((LTX_MODES.find((m) => m[0] === (ss.mode || "")) || LTX_MODES[0])[2])}</p>
           <label class="check" style="margin-top:6px"><input type="checkbox" id="lowram" ${ss.lowRam !== false ? "checked" : ""}> <span>Ahorro de memoria (recomendado en 24 GB): lee el modelo del disco por partes. Más lento, pero evita quedarse sin memoria.</span></label></div>` : ""}
         <div class="opt"><label for="neg">Texto negativo (lo que NO quieres ver)</label>
@@ -484,16 +489,17 @@ function wireSettings(ss, rerender) {
   const st = S.status; const ek = engineKey(ss); const e = st.engines[ek]; if (!e) return;
   const lim = ss.flf ? e.controls.frames_flf : e.controls.frames;
   $$("[data-aspect]").forEach((b) => (b.onclick = () => { ss.aspect = b.dataset.aspect; rerender(); }));
-  $("#dur").oninput = () => { const f = lim.min_frames + (+$("#dur").value) * lim.step; ss.sec = f / lim.fps; $("#durval").textContent = `${fmtNum(f / lim.fps)} s`; $("#durval").nextElementSibling.textContent = `(${f} fotogramas a ${lim.fps} fps)`; estimate(ss); };
+  $("#dur").oninput = () => { const f = lim.min_frames + (+$("#dur").value) * lim.step; ss.sec = f / lim.fps; $("#durval").textContent = `${fmtNum(f / lim.fps)} s`; $("#durval").nextElementSibling.textContent = `(${f} fotogramas a ${lim.fps} fps)`; estimate(ss); if (castActive(ss)) drawRecs(ss); };
   $$("[data-export]").forEach((c) => (c.onchange = () => { ss.exports = $$("[data-export]").filter((x) => x.checked).map((x) => x.dataset.export); }));
   $("#adv").ontoggle = () => (ss.advOpen = $("#adv").open);
   $$("[name=seedmode]").forEach((r) => (r.onchange = () => { ss.seedMode = r.value; $("#seed").disabled = r.value !== "fixed"; }));
   $("#seed").oninput = () => (ss.seed = $("#seed").value);
-  $("#res").onchange = () => { ss.resolution = $("#res").value === ss.preset ? null : $("#res").value; estimate(ss); };
+  $("#res").onchange = () => { ss.resolution = $("#res").value === ss.preset ? null : $("#res").value; estimate(ss); if (castActive(ss)) drawRecs(ss); };
   $("#steps")?.addEventListener("input", () => { ss.steps = +$("#steps").value; $("#stepsval").textContent = ss.steps; });
   $("#guide")?.addEventListener("input", () => { ss.guide = +$("#guide").value; $("#guideval").textContent = fmtNum(ss.guide); });
   $("#fit").onchange = () => { ss.fit = $("#fit").value; };
   $("#ltxmode")?.addEventListener("change", () => { ss.mode = $("#ltxmode").value; ss.steps = null; rerender(); });
+  if (castActive(ss)) markStars(ss);
   $("#lowram")?.addEventListener("change", () => { ss.lowRam = $("#lowram").checked; });
   $("#neg").oninput = () => (ss.neg = $("#neg").value);
   $("#negsug").onclick = () => { $("#neg").value = NEG_SUGGEST; ss.neg = NEG_SUGGEST; };
@@ -705,6 +711,9 @@ async function renderStudio() {
       <h2>1 · Imagen</h2>
       <div class="drop" id="drop" tabindex="0" role="button" aria-label="Elegir imagen">${ss.uploadUrl ? `<img src="${esc(ss.uploadUrl)}" alt="Imagen de entrada">` : '<div><div class="big-ico">🖼️</div><b>Arrastra una foto aquí</b><div class="small muted">o haz clic para elegirla (JPG, PNG, HEIC…)</div></div>'}</div>
       <input type="file" id="file" accept="image/*" hidden>
+      ${ss.compose.used ? `<div class="row small"><span class="pill accent">🎭 imagen con personaje (FLUX.2)</span><button class="small ghost" id="restoreimg">↩ Volver a la imagen original</button></div>` : ""}
+      <div id="castbox" class="stack"></div>
+      <div id="recbox"></div>
       ${promptHtml(ss, PROMPT_CHIPS, 2)}
       <h2>3 · Calidad y motor</h2>
       <div class="row"><div class="seg" role="radiogroup">
@@ -721,20 +730,23 @@ async function renderStudio() {
     </section>
     <section class="card stack" id="out"></section></div>`;
 
-  wireDrop($("#drop"), $("#file"), (f) => guard(async () => { const r = await uploadImage(f); if (r) { ss.upload = r.upload; ss.uploadUrl = r.url; renderStudio(); } }));
+  wireDrop($("#drop"), $("#file"), (f) => guard(async () => { const r = await uploadImage(f); if (r) { ss.upload = r.upload; ss.uploadUrl = r.url; Object.assign(ss.compose, { result: null, original: null, used: false }); renderStudio(); } }));
+  $("#restoreimg")?.addEventListener("click", () => { const o = ss.compose.original; if (o) { ss.upload = o.upload; ss.uploadUrl = o.url; } ss.compose.used = false; renderStudio(); });
   wirePrompt(ss);
   $$("[data-preset]").forEach((b) => (b.onclick = () => { ss.preset = b.dataset.preset; ss.resolution = null; ss.steps = null; ss.guide = null; renderStudio(); }));
   $("#engine").onchange = () => { ss.engine = $("#engine").value; ss.steps = null; ss.guide = null; ss.mode = ""; renderStudio(); };
+  $$("#engine option").forEach((o) => (o.dataset.base = o.textContent));
   const e = st.engines[engineKey(ss)];
   if (e) $("#engineinfo").textContent = `${e.label}${e.model ? " · " + e.model : ""} · ${e.fps} fps · hasta ${fmtNum(e.controls.frames.max_seconds)} s` +
     ((e.capabilities || []).includes("audio") ? " · con sonido" : "") + ".";
   wireSettings(ss, renderStudio);
   wireAudio(ss, renderStudio);
+  drawCast(ss);
   $$("[data-saveto]").forEach((b) => (b.onclick = () => { ss.saveTo = b.dataset.saveto; renderStudio(); }));
   const check = () => {
     ss.prompt = $("#prompt").value;
     if (!ss.upload) throw new Error("Primero elige una imagen");
-    if (!ss.prompt.trim()) throw new Error("Escribe qué debe pasar en el vídeo");
+    if (!ss.prompt.trim() && !castActive(ss)) throw new Error("Escribe qué debe pasar en el vídeo");
     if (ss.audio.on && ss.audio.source === "voice" && (!ss.audio.voice || !(ss.audio.text || "").trim())) throw new Error("Elige una voz y escribe el texto de la narración (o desmarca «Añadir audio»)");
     if (ss.audio.on && ss.audio.source === "file" && !ss.audio.file) throw new Error("Sube el audio (o desmarca «Añadir audio»)");
     if (ss.subs.on && ss.subs.source === "text" && !(ss.subs.text || "").trim()) throw new Error("Escribe el texto de los subtítulos");
@@ -752,6 +764,7 @@ async function renderStudio() {
     toast(pos ? `Añadido a la cola (posición ${pos}). Prepara el siguiente proyecto.` : "Añadido: empieza ahora mismo.", "ok");
     // Estudio libre: misma configuración, nueva imagen y nuevo texto
     Object.assign(ss, { upload: null, uploadUrl: null, prompt: "" });
+    Object.assign(ss.compose, { result: null, original: null, used: false, task: null });
     if (ss.audio) ss.audio.text = "";
     if (ss.subs) ss.subs.text = "";
     refreshIndicator(); renderStudio();
@@ -780,6 +793,7 @@ async function renderFlf() {
         <span class="small muted">Funciona mejor si las dos fotos son de la misma escena o del mismo sujeto. Si tienen distinta proporción, el final se ajusta a la del inicio.</span></div>
       ${promptHtml(ss, FLF_CHIPS, 2)}
       <div id="castbox" class="stack"></div>
+      <div id="recbox"></div>
       <h2>3 · Calidad y fidelidad</h2>
       <div class="row"><div class="seg" role="radiogroup">
         <button data-preset="draft" class="${ss.preset === "draft" ? "on" : ""}">⚡ Borrador</button>
@@ -943,12 +957,13 @@ async function drawResult(ss) {
 // =====================================================================
 async function charsData(force = false) { if (!S.chars || force) S.chars = await api("/api/characters"); return S.chars; }
 const lvlPill = { ok: "ok", warn: "warn", err: "err" };
-function castActive(ss) { return !!(ss.flf && ss.cast && ss.cast.on && ss.cast.items.length); }
+function castActive(ss) { return !!(ss && ss.cast && ss.cast.on && ss.cast.items.length); }
 function castBody(ss) {
   const c = ss.cast; const ids = new Set(c.items.map((x) => x.id));
-  return { cast: c.items.map((x) => ({ id: x.id, entrada: x.entrada || "ambos", accion: x.accion || "" })),
+  return { cast: c.items.map((x) => ({ id: x.id, entrada: ss.flf ? x.entrada || "ambos" : "ambos", accion: x.accion || "" })),
     dialogo: c.dialogo.filter((d) => ids.has(d.id) && (d.texto || "").trim()), interaccion: c.interaccion || "",
-    voz: c.voz, identidad: c.identidad, integrar: !!c.integrar, comprobar: !!c.comprobar, lang: enhLang(ss) };
+    voz: c.voz, identidad: c.identidad, integrar: !!c.integrar && !(ss.compose && ss.compose.used), comprobar: !!c.comprobar,
+    topologia: c.topologia || "single", vestuario: c.vestuario !== false, lang: enhLang(ss) };
 }
 function charThumb(ch, size = 56) {
   const r = (ch.refs || []).find((x) => x.view === "frontal") || (ch.refs || [])[0];
@@ -968,24 +983,28 @@ async function drawCast(ss) {
   const lib = all.map((ch) => `<div class="slot" style="display:flex;gap:10px;align-items:center">
       ${charThumb(ch)}<div style="flex:1;min-width:0"><b>${esc(ch.name)}</b>${ch.rol ? ` <span class="faint">· ${esc(ch.rol)}</span>` : ""}
         <div><span class="pill ${lvlPill[ch.advice.level]}" title="${esc(ch.advice.summary)}">${ch.advice.have}/${ch.advice.recommended} imágenes</span>${ch.voice_id ? ' <span class="pill">🗣 voz</span>' : ""}</div>
-        <div class="row" style="margin-top:6px;gap:6px"><label class="check small" style="margin:0"><input type="checkbox" data-incast="${esc(ch.id)}" ${inScene(ch.id) ? "checked" : ""}> En la escena</label>
+        <div class="row" style="margin-top:6px;gap:6px"><label class="check small" style="margin:0"><input type="checkbox" data-incast="${esc(ch.id)}" ${inScene(ch.id) ? "checked" : ""}> ${ss.flf ? "En la escena" : "Usar"}</label>
           <button class="small ghost" data-editch="${esc(ch.id)}">Editar</button></div></div></div>`).join("");
   const items = c.items.map((it) => { const ch = byId[it.id]; return `<div class="row" style="align-items:flex-start">
       <div style="width:150px" class="row">${charThumb(ch, 36)}<b>${esc(ch.name)}</b></div>
-      <div><label class="small">¿Cuándo aparece?</label><select data-entrada="${esc(it.id)}">${Object.entries(cd.entradas).map(([k, v]) => `<option value="${k}" ${it.entrada === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
-      <div style="flex:1;min-width:200px"><label class="small">Qué hace (opcional)</label><input data-accion="${esc(it.id)}" value="${esc(it.accion || "")}" placeholder="${enhLang(ss) === "es" ? "Ej.: se acerca a Luis y le da la mano" : "Ej.: walks up to Luis and shakes his hand"}"></div></div>`; }).join("");
+      ${!ss.flf ? "" : `<div><label class="small">¿Cuándo aparece?</label><select data-entrada="${esc(it.id)}">${Object.entries(cd.entradas).map(([k, v]) => `<option value="${k}" ${it.entrada === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>`}
+      <div style="flex:1;min-width:200px"><label class="small">${ss.flf ? "Qué hace (opcional)" : "Dónde está y qué hace (opcional)"}</label><input data-accion="${esc(it.id)}" value="${esc(it.accion || "")}" placeholder="${ss.flf ? (enhLang(ss) === "es" ? "Ej.: se acerca a Luis y le da la mano" : "Ej.: walks up to Luis and shakes his hand") : (enhLang(ss) === "es" ? "Ej.: sentada en el sofá de la izquierda, mira a cámara y sonríe" : "Ej.: sitting on the left sofa, looks at the camera and smiles")}"></div></div>`; }).join("");
   const opts = (sel) => c.items.map((it) => `<option value="${esc(it.id)}" ${sel === it.id ? "selected" : ""}>${esc(byId[it.id].name)}</option>`).join("");
   const dlg = c.dialogo.map((d, i) => `<div class="row"><select data-dlgid="${i}" style="max-width:170px">${opts(d.id)}</select>
       <input data-dlgtxt="${i}" value="${esc(d.texto || "")}" placeholder="Lo que dice (≈2,5 palabras por segundo)" style="flex:1;min-width:220px" maxlength="300">
       <button class="small ghost" data-dlgdel="${i}" aria-label="Quitar frase">✕</button></div>`).join("");
   const seg = (name, obj, cur, disabled = {}) => `<div class="seg" role="radiogroup">${Object.entries(obj).map(([k, v]) => `<button type="button" data-${name}="${k}" class="${cur === k ? "on" : ""}" ${disabled[k] ? "disabled" : ""}>${esc(v)}</button>`).join("")}</div>`;
-  box.innerHTML = `<h2>🎭 Personajes <span class="faint small">(opcional)</span></h2>
+  const sheetOk = !!(m.ingredients && ltx25);
+  box.innerHTML = ss.flf ? `<h2>🎭 Personajes <span class="faint small">(opcional)</span></h2>
     ${cd.folder_error ? `<div class="note err small">${esc(cd.folder_error)}</div>` : ""}
-    <label class="check"><input type="checkbox" id="cast-on" ${c.on ? "checked" : ""}> <span>Añadir personajes con nombre que aparecen en el vídeo, se mueven, interactúan e incluso hablan con la boca sincronizada</span></label>
+    <label class="check"><input type="checkbox" id="cast-on" ${c.on ? "checked" : ""}> <span>Añadir personajes con nombre que aparecen en el vídeo, se mueven, interactúan e incluso hablan con la boca sincronizada</span></label>` : `<h2>🎭 Personaje en la imagen <span class="faint small">(opcional)</span></h2>
+    ${cd.folder_error ? `<div class="note err small">${esc(cd.folder_error)}</div>` : ""}
+    <label class="check"><input type="checkbox" id="cast-on" ${c.on ? "checked" : ""}> <span>Añadir uno de mis avatares a esta imagen y que sea él durante todo el vídeo (misma cara, pelo y ropa)</span></label>`;
+  box.innerHTML += `
     ${c.on ? "" : `<div class="row"><button id="newch0">＋ Crear avatar ahora</button><a href="#/avatares" class="small">Ver todos los avatares (${all.length})</a>
       <span class="small faint">Se guardan en tu carpeta de avatares y sirven para todos los proyectos.</span></div>`}
     ${!c.on ? "" : `
-    <p class="small muted" style="margin:0">Crea un personaje una vez (nombre, aspecto y unas fotos de referencia) y queda guardado para otros vídeos. Marca <b>En la escena</b> los que quieras (hasta ${cd.catalog.max_cast}). Las relaciones se guardan <b>por nombre</b> y deciden cómo interactúan.</p>
+    <p class="small muted" style="margin:0">Crea un personaje una vez (nombre, aspecto y unas fotos de referencia) y queda guardado para otros vídeos. Marca <b>${ss.flf ? "En la escena" : "Usar"}</b> los que quieras (hasta ${cd.catalog.max_cast}). Las relaciones se guardan <b>por nombre</b> y deciden cómo interactúan.</p>
     <div class="slots">${lib}<button class="slot" id="newch" style="min-height:90px;cursor:pointer">＋ Crear avatar</button></div>
     <p class="small faint" style="margin:0">Carpeta de avatares: <code>${esc(cd.folder.current)}</code> · <a href="#/avatares">gestionar en la pestaña Avatares</a></p>
     ${c.items.length ? `<div class="stack"><h3 style="margin:8px 0 0">En la escena</h3>${items}
@@ -996,14 +1015,19 @@ async function drawCast(ss) {
         <p class="help">Escribe las acciones y la interacción en el idioma del texto (${enhLang(ss) === "es" ? "español" : "inglés"}, lo eliges en «Mejorar el texto»): se copian tal cual dentro del texto del modelo. Si no escribes nada, ASCV2 decide la interacción por las relaciones de cada personaje (amigos, pareja, profesional y cliente…) y por su papel (quien presenta o atiende lleva la conversación).</p></div>
       <div><label>Voz</label>${seg("voz", cd.voice_modes, c.voz)}
         <p class="help">${c.voz === "guardada" ? "Cada frase se dice con la voz asignada en la ficha del personaje (pestaña Voces). El vídeo se genera guiado por ese audio, así la boca se mueve sincronizada. Con varios personajes, el modelo no garantiza que mueva solo la boca correcta: funciona mejor con quien habla de cara a cámara." : c.voz === "ltx" ? "LTX genera la voz y la boca a la vez a partir de la frase entre comillas (sincronía nativa). Suena mejor en inglés; para una voz fiel en español usa «Voces guardadas»." : "Sin audio de diálogo: solo gestos."}</p></div>
-      <div><label>Coherencia de los personajes</label>${seg("ident", cd.identity_modes, c.identidad, { ingredients: !(m.ingredients && ltx25) })}
+      <div><label>Coherencia de los personajes</label>${seg("ident", cd.identity_modes, c.identidad, { ingredients: !sheetOk })}
+        ${sheetOk && c.identidad !== "anclas" && c.voz !== "guardada" ? `<label class="small" style="margin-top:8px">Refinado con la hoja</label>${seg("topo", cd.topologies || {}, c.topologia || "single")}
+        <p class="help">${(c.topologia || "single") === "single" ? "Una pasada a resolución completa con la hoja en todos los pasos: la topología del flujo oficial de Lightricks para Ingredients. Tarda en torno al doble." : c.topologia === "stage2" ? "Dos etapas, y el refinado final también consulta la hoja (como el código de referencia de Lightricks). Algo más de memoria." : "Dos etapas; el refinado final no ve la hoja. Lo más rápido, pero la cara puede cambiar en el último paso."}</p>` : ""}
         <p class="help">${m.ingredients && ltx25 ? "Hoja de referencia: une las fotos de todos los personajes en una lámina y el modelo la consulta durante todo el vídeo (IC-LoRA «Ingredients» de Lightricks). Es lo que mejor mantiene cara, pelo y ropa." : `Para la hoja de referencia instala LTX-2.5 q8 y la IC-LoRA «Ingredients» (1,3 GB) en el <a href="#/modelos">Gestor de modelos</a>. Sin ella, la identidad se mantiene con los dos fotogramas y la descripción del aspecto (mejor si los personajes ya están en los fotogramas).`}</p></div>
-      <label class="check"><input type="checkbox" id="castcomp" ${c.integrar ? "checked" : ""} ${m.flux ? "" : "disabled"}> <span>Colocar a los personajes en los fotogramas con FLUX.2 <span class="faint">(si tus fotos no los incluyen)</span>${m.flux ? "" : ' · <button class="small" id="dlflux">Descargar FLUX.2 [klein] 4B · 16 GB</button>'}</span></label>
+      ${ss.flf ? `<label class="check"><input type="checkbox" id="castcomp" ${c.integrar ? "checked" : ""} ${m.flux ? "" : "disabled"}> <span>Colocar a los personajes en los fotogramas con FLUX.2 <span class="faint">(si tus fotos no los incluyen; se compone a ≈1 megapíxel con 3 vistas de cada uno)</span>${m.flux ? "" : ' · <button class="small" id="dlflux">Descargar FLUX.2 [klein] 4B · 16 GB</button>'}</span></label>
+      ${c.integrar ? `<label class="check" style="margin-left:26px"><input type="checkbox" id="castvest" ${c.vestuario !== false ? "checked" : ""}> <span>Vestuario fijo: el fotograma final se compone mirando también el inicial, para que no cambien la ropa ni el peinado</span></label>` : ""}`
+      : `<div class="compose stack" id="composebox"></div>`}
       <label class="check"><input type="checkbox" id="castchk" ${c.comprobar ? "checked" : ""} ${m.dino ? "" : "disabled"}> <span>Comprobar la coherencia al terminar <span class="faint">(parecido con las referencias a lo largo del vídeo${m.dino ? "" : "; necesita DINOv2"})</span>${m.dino ? "" : ' · <button class="small" id="dldino">Descargar DINOv2-small · 0,1 GB</button>'}</span></label>
       <div class="row"><button id="planbtn">🗺 Ver el plan de la escena</button><span class="small faint">Tramos, tiempos y cómo interactúan, sin generar.</span></div>
       <div id="planout"></div></div>` : '<p class="small faint">Marca al menos un personaje «En la escena».</p>'}`}`;
-  $("#cast-on").onchange = () => { c.on = $("#cast-on").checked; drawCast(ss); };
+  $("#cast-on").onchange = () => { c.on = $("#cast-on").checked; ss.flf ? drawCast(ss) : renderStudio(); };
   $("#newch0")?.addEventListener("click", () => newCharacter(ss, true));
+  if (castActive(ss)) drawRecs(ss); else { const rb = $("#recbox"); if (rb) rb.innerHTML = ""; }
   if (!c.on) return;
   $("#newch").onclick = () => newCharacter(ss, true);
   $$("[data-editch]").forEach((b) => (b.onclick = () => openCharEditor(b.dataset.editch, ss)));
@@ -1011,7 +1035,7 @@ async function drawCast(ss) {
     const id = b.dataset.incast;
     if (b.checked) { if (c.items.length >= cd.catalog.max_cast) { b.checked = false; return toast(`Como máximo ${cd.catalog.max_cast} personajes por vídeo`, "err"); } c.items.push({ id, entrada: "ambos", accion: "" }); }
     else { c.items = c.items.filter((x) => x.id !== id); c.dialogo = c.dialogo.filter((d) => d.id !== id); }
-    drawCast(ss);
+    ss.flf ? drawCast(ss) : renderStudio();
   }));
   $$("[data-entrada]").forEach((el) => (el.onchange = () => { c.items.find((x) => x.id === el.dataset.entrada).entrada = el.value; }));
   $$("[data-accion]").forEach((el) => (el.oninput = () => { c.items.find((x) => x.id === el.dataset.accion).accion = el.value; }));
@@ -1026,8 +1050,11 @@ async function drawCast(ss) {
   $("#castint")?.addEventListener("input", (e) => (c.interaccion = e.target.value));
   $$("[data-voz]").forEach((b) => (b.onclick = () => { c.voz = b.dataset.voz; drawCast(ss); }));
   $$("[data-ident]").forEach((b) => (b.onclick = () => { c.identidad = b.dataset.ident; drawCast(ss); }));
-  $("#castcomp")?.addEventListener("change", (e) => (c.integrar = e.target.checked));
-  $("#castchk")?.addEventListener("change", (e) => (c.comprobar = e.target.checked));
+  $("#castcomp")?.addEventListener("change", (e) => { c.integrar = e.target.checked; drawCast(ss); });
+  $("#castvest")?.addEventListener("change", (e) => { c.vestuario = e.target.checked; drawRecs(ss); });
+  $$("[data-topo]").forEach((b) => (b.onclick = () => { c.topologia = b.dataset.topo; drawCast(ss); }));
+  if (!ss.flf) drawCompose(ss, m);
+  $("#castchk")?.addEventListener("change", (e) => { c.comprobar = e.target.checked; drawRecs(ss); });
   $("#dldino")?.addEventListener("click", (ev) => guard(async () => {
     ev.preventDefault(); await api("/api/models/download", { method: "POST", json: { ids: ["eval-dinov2"] } });
     toast("Descarga de DINOv2 iniciada (Gestor de modelos). Al terminar podrás marcar la casilla.", "ok"); ev.target.disabled = true;
@@ -1041,11 +1068,113 @@ async function drawCast(ss) {
   }, ev.target));
   $("#dlflux")?.addEventListener("click", (ev) => guard(async () => { ev.preventDefault(); await api("/api/models/download", { method: "POST", json: { ids: ["flux2-klein-4b"] } }); toast("Descarga de FLUX.2 iniciada (Gestor de modelos)", "ok"); ev.target.disabled = true; }, ev.target));
   $("#planbtn")?.addEventListener("click", (ev) => guard(async () => {
-    if (!ss.upload || !ss.endUpload) throw new Error("Sube primero los dos fotogramas");
+    if (!ss.upload || (ss.flf && !ss.endUpload)) throw new Error(ss.flf ? "Sube primero los dos fotogramas" : "Sube primero la imagen");
     ss.prompt = $("#prompt").value;
-    const r = await api("/api/characters/plan", { method: "POST", json: { ...settingsBody(ss), characters: castBody(ss) } });
+    const r = await api("/api/characters/plan", { method: "POST", json: { ...settingsBody(ss), workflow: ss.flf ? "flf" : "i2v", characters: castBody(ss) } });
     drawPlan(ss, r);
   }, ev.target));
+}
+
+// ---------- 2.3 · Estudio: añadir el personaje a la imagen (FLUX.2, vista previa) ----------
+function drawCompose(ss, models) {
+  const box = $("#composebox"); if (!box) return;
+  const c = ss.cast; const cp = ss.compose; const r = cp.result;
+  const running = cp.task && !r;
+  const sim = r && r.similarity ? Object.entries(r.similarity).map(([n, v]) => `<span class="pill ${v >= 0.6 ? "ok" : v >= 0.45 ? "warn" : "err"}" title="Parecido DINOv2 con sus fotos de referencia (coseno, 1 = idéntico). Compara versiones: la más alta suele ser la más fiel.">${esc(n)}: parecido ${fmtNum(v, 2)}</span>`).join(" ") : "";
+  box.innerHTML = `<h3 style="margin:8px 0 0">Colocar en la imagen <span class="rec" title="Recomendado para un personaje fiel">★ Recomendado</span></h3>
+    <p class="help" style="margin:0">FLUX.2 [klein] coloca al personaje en tu imagen a ≈1 megapíxel usando 3 vistas suyas (frontal, cuerpo entero y tres cuartos) y conserva el resto de la escena. Revisa la cara <b>antes</b> de crear el vídeo: si no es él, pide otra versión.</p>
+    ${models.flux ? "" : `<div class="note warn small">Hace falta FLUX.2 [klein] 4B (16 GB, sin cuenta). <button class="small" id="dlflux2">Descargar</button></div>`}
+    <div class="row"><button class="primary" id="compgo" ${models.flux && ss.upload && c.items.length && !running ? "" : "disabled"}>✨ ${r ? "Otra versión" : "Añadir a la imagen (vista previa)"}</button>
+      ${running ? `<span class="small muted" id="compmsg">Componiendo…</span>` : !ss.upload ? '<span class="small faint">Sube primero la imagen (paso 1).</span>' : ""}</div>
+    ${running ? `<div id="compbar">${barHtml(0, true)}</div>` : ""}
+    ${r ? `<div class="grid pair"><figure style="margin:0"><img src="${esc((cp.original || {}).url || ss.uploadUrl)}" alt="Original" style="width:100%;border-radius:10px"><figcaption class="small faint">Original</figcaption></figure>
+      <figure style="margin:0"><a href="${esc(r.url)}" target="_blank"><img src="${esc(r.url)}" alt="Con el personaje" style="width:100%;border-radius:10px"></a><figcaption class="small faint">Con ${esc(Object.keys(r.refs || {}).join(", "))} · ${r.width}×${r.height} · semilla ${r.seed}</figcaption></figure></div>
+      ${sim ? `<div class="row small">${sim}</div>` : models.dino ? "" : '<p class="small faint" style="margin:0">Con DINOv2 instalado verías aquí cuánto se parece a sus fotos.</p>'}
+      <div class="row">${cp.used && ss.upload === r.upload ? '<span class="pill ok">✓ Es la imagen del vídeo</span>' : `<button class="primary" id="compuse">✓ Usar esta imagen para el vídeo</button>`}
+        <span class="small faint">Si la cara no se parece, pulsa «Otra versión» (cambia la semilla) o añade vistas al avatar.</span></div>` : ""}
+    ${!r && !cp.used ? `<label class="check small"><input type="checkbox" id="castcomp2" ${c.integrar ? "checked" : ""} ${models.flux ? "" : "disabled"}> <span>O colocarlo automáticamente al generar, sin vista previa</span></label>` : ""}`;
+  $("#dlflux2")?.addEventListener("click", (ev) => guard(async () => { await api("/api/models/download", { method: "POST", json: { ids: ["flux2-klein-4b"] } }); toast("Descarga de FLUX.2 iniciada (Gestor de modelos)", "ok"); ev.target.disabled = true; }, ev.target));
+  $("#castcomp2")?.addEventListener("change", (e) => { c.integrar = e.target.checked; drawRecs(ss); });
+  $("#compgo")?.addEventListener("click", (ev) => guard(async () => {
+    const src = cp.original || { upload: ss.upload, url: ss.uploadUrl };
+    const t = await api("/api/characters/compose", { method: "POST", json: {
+      upload: src.upload, cast: c.items.map((x) => ({ id: x.id, accion: x.accion || "" })), engine: ss.engine || "ltx",
+      preset: ss.preset, aspect: ss.aspect || "auto", resolution: ss.resolution || null, fit_mode: ss.fit || "auto" } });
+    cp.original = src; cp.task = t.id; cp.result = null; drawCompose(ss, models);
+    pollTask(t.id, (tk) => {
+      const msg = $("#compmsg"); if (msg && tk.message) msg.textContent = tk.message;
+      if (tk.state === "done") { cp.result = tk.result; cp.task = null; drawCompose(ss, models); drawRecs(ss); }
+      else if (["error", "cancelled"].includes(tk.state)) { cp.task = null; toast(tk.error || "No se pudo componer", "err"); drawCompose(ss, models); }
+    }, 1500);
+  }, ev.target));
+  $("#compuse")?.addEventListener("click", () => {
+    if (!cp.original) cp.original = { upload: ss.upload, url: ss.uploadUrl };
+    ss.upload = r.upload; ss.uploadUrl = r.url; cp.used = true; c.integrar = false;
+    toast("Imagen con el personaje lista: ya puedes crear el vídeo", "ok"); renderStudio();
+  });
+}
+
+// ---------- 2.3 · Opciones recomendadas para un personaje fiel ----------
+const REC_ICON = { ok: ["✓", "ok"], todo: ["★", "accent"], warn: ["⚠", "warn"], unavailable: ["⬇", ""] };
+let _recT = null;
+function drawRecs(ss) {
+  clearTimeout(_recT);
+  _recT = setTimeout(async () => {
+    const box = $("#recbox"); if (!box) return;
+    if (!castActive(ss)) { box.innerHTML = ""; return; }
+    if (!ss.upload) { box.innerHTML = `<div class="note small">★ Sube la imagen para ver las opciones recomendadas para tu personaje.</div>`; return; }
+    let r;
+    try { r = await api("/api/characters/recommend", { method: "POST", json: { ...settingsBody(ss), workflow: ss.flf ? "flf" : "i2v", characters: castBody(ss), composed: !!(ss.compose && ss.compose.used) } }); }
+    catch (e) { box.innerHTML = `<div class="note warn small">${esc(e.message)}</div>`; return; }
+    ss.rec = r;
+    const src = (it) => it.sources.map((k) => r.sources[k] ? `<a href="${esc(r.sources[k].url)}" target="_blank" title="${esc(r.sources[k].label)}">${esc(k)}</a>` : "").join(" · ");
+    const act = (it) => !it.action ? "" : it.action === "modelos" ? '<a href="#/modelos" class="small">Gestor de modelos</a>'
+      : it.action === "flux" ? '<button class="small" data-recdl="flux2-klein-4b">Descargar FLUX.2</button>' : it.action === "dino" ? '<button class="small" data-recdl="eval-dinov2">Descargar DINOv2</button>'
+      : it.action === "componer" ? '<button class="small" data-recgo="compose">Ir a «Añadir a la imagen»</button>'
+      : it.action.startsWith("editar:") ? `<button class="small" data-recedit="${esc(it.action.slice(7))}">Editar avatar</button>` : "";
+    const hasPatch = Object.keys(r.patch).length > 0;
+    box.innerHTML = `<div class="recs"><div class="row between"><h3 style="margin:0">★ Opciones recomendadas para un personaje fiel</h3><span class="pill ${r.pending ? "accent" : "ok"}">${esc(r.summary)}</span></div>
+      <p class="small muted" style="margin:4px 0 8px">Marcadas con <span class="rec">★</span> en cada control. Son las que mejor mantienen la cara y la ropa según la documentación de cada modelo; puedes elegir otras.</p>
+      <ul class="reclist">${r.items.map((it) => { const [ic, cl] = REC_ICON[it.state] || ["•", ""]; return `<li class="rec-${it.state}"><span class="pill ${cl}">${ic}</span>
+        <div><b>${esc(it.title)}</b> ${act(it)}<div class="small muted">${esc(it.why)}</div>${it.sources.length ? `<div class="small faint">Fuente: ${src(it)}</div>` : ""}</div></li>`; }).join("")}</ul>
+      <div class="row"><button class="primary" id="recapply" ${hasPatch ? "" : "disabled"}>★ Aplicar recomendaciones</button>
+        <span class="small faint">${hasPatch ? "Cambia solo lo marcado con ★ pendiente; después puedes tocar lo que quieras." : "Ya usas todas las opciones recomendadas disponibles."}</span></div></div>`;
+    $("#recapply")?.addEventListener("click", () => applyRecs(ss, r.patch));
+    $$("[data-recdl]", box).forEach((b) => (b.onclick = (ev) => guard(async () => { await api("/api/models/download", { method: "POST", json: { ids: [b.dataset.recdl] } }); toast("Descarga iniciada (Gestor de modelos)", "ok"); b.disabled = true; }, ev.target)));
+    $$("[data-recedit]", box).forEach((b) => (b.onclick = () => openCharEditor(b.dataset.recedit, ss)));
+    $$("[data-recgo]", box).forEach((b) => (b.onclick = () => $("#composebox")?.scrollIntoView({ behavior: "smooth", block: "center" })));
+    markStars(ss);
+  }, 300);
+}
+
+function applyRecs(ss, patch) {
+  const c = ss.cast;
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === "engine") ss.engine = v;
+    else if (k === "mode") { ss.mode = v; ss.steps = null; }
+    else if (k === "resolution") ss.resolution = v;
+    else if (k === "sec") ss.sec = v;
+    else if (["identidad", "topologia", "integrar", "comprobar", "vestuario"].includes(k)) c[k] = v;
+  }
+  if (patch.mode || patch.resolution || patch.sec) ss.advOpen = true;
+  toast("Recomendaciones aplicadas: revisa los ★ y cambia lo que quieras", "ok");
+  (ss.flf ? renderFlf : renderStudio)();
+}
+
+// ★ junto a la opción recomendada de cada control (sin repintar la vista)
+function markStars(ss) {
+  const b = (ss.rec && ss.rec.best) || {};
+  const tag = " ★ recomendado con personaje";
+  const opt = (sel, want) => $$(`${sel} option`).forEach((o) => { const base = o.dataset.base || o.textContent; o.dataset.base = base; o.textContent = base + (want != null && o.value === want ? tag : ""); });
+  opt("#res", b.resolution); opt("#ltxmode", b.mode === undefined ? (b.resolution === "personaje" ? null : "") : b.mode);
+  if (!ss.flf) opt("#engine", b.engine);
+  const dr = $("#durrec"); if (dr) dr.innerHTML = b.sec ? `<span class="rec">★ ${fmtNum(b.sec)} s recomendado con personaje</span>` : "";
+  const star = (sel, want) => $$(sel).forEach((el) => { el.querySelector(".rec")?.remove(); const key = Object.values(el.dataset)[0]; if (want != null && String(key) === String(want)) el.insertAdjacentHTML("beforeend", ' <span class="rec">★</span>'); });
+  star("[data-ident]", b.identidad); star("[data-topo]", b.topologia);
+  for (const [id, k] of [["#castcomp", "integrar"], ["#castvest", "vestuario"], ["#castchk", "comprobar"]]) {
+    const el = $(id); if (!el) continue; const lab = el.closest("label"); lab.querySelector(".rec")?.remove();
+    if (b[k]) lab.insertAdjacentHTML("beforeend", ' <span class="rec">★</span>');
+  }
 }
 
 function drawPlan(ss, r) {
@@ -1058,7 +1187,7 @@ function drawPlan(ss, r) {
     <p class="small faint" style="margin:6px 0 0">Los nombres se sustituyen por el aspecto: el modelo no sabe quién es «${esc(pl.cast[0].name)}», pero sí cómo es. Texto global: ${esc(pl.global_prompt)}</p>
     ${pl.warnings.map((w) => `<div class="note warn small" style="margin-top:6px">${esc(w)}</div>`).join("")}
     ${pl.suggested_duration_s ? `<div class="row" style="margin-top:6px"><button class="small primary" id="usedur">Usar ${pl.suggested_duration_s} s</button></div>` : ""}</div>`;
-  $("#usedur")?.addEventListener("click", () => { ss.sec = pl.suggested_duration_s; renderFlf(); toast(`Duración: ${pl.suggested_duration_s} s`, "ok"); });
+  $("#usedur")?.addEventListener("click", () => { ss.sec = pl.suggested_duration_s; (ss.flf ? renderFlf : renderStudio)(); toast(`Duración: ${pl.suggested_duration_s} s`, "ok"); });
 }
 
 function castResultHtml(t) {
@@ -1138,7 +1267,7 @@ function drawAvatarFolder(cd) {
 }
 
 function charsChanged(ss) {  // 2.2.1: refresca la vista abierta (escena o pestaña Avatares)
-  if ($("#castbox")) drawCast(ss && ss.cast ? ss : S.flf);
+  if ($("#castbox")) drawCast(ss && ss.cast ? ss : (location.hash.includes("estudio") ? S.studio : S.flf));
   if ($("#avgrid")) drawAvatars();
 }
 async function newCharacter(ss, toScene = false) {

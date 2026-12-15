@@ -98,6 +98,8 @@ def resolved_settings(p: GenParams, engine_name: str) -> dict:
         raise GenerationError(f"Proporción desconocida: {p.aspect}")
     if p.width and p.height:
         w, h = snap(p.width, mult), snap(p.height, mult)
+    elif p.resolution == "personaje" and p.resolution in spec["presets"]:
+        w, h = controls.trained_size(p.aspect, iw, ih, area["width"], area["height"], mult)
     else:
         w, h = controls.aspect_size(p.aspect, iw, ih, area["width"], area["height"], mult)
     fps = int(spec.get("fps", 24))
@@ -252,8 +254,8 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         end_prepared = job / "end_prepared.png"
         fit_image(end_copy, end_prepared, st["width"], st["height"], p.fit_mode)
 
-    if p.characters and p.workflow != "flf":
-        raise GenerationError("Los personajes son para «Fotograma a fotograma».")
+    if p.characters and "characters" not in spec.get("capabilities", []):  # 2.3: también en el Estudio (i2v)
+        raise GenerationError("Los personajes necesitan el motor LTX: elígelo en «Motor».")
 
     # 2) Prompt (mejora opcional). Con personajes, la mejora solo toca la descripción de la escena:
     # el diálogo y las acciones los escribe el planificador (por eso se pide «sin diálogos»).
@@ -279,7 +281,8 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
             cast_res = cast_pipeline.prepare(
                 job, p.characters, prompt=prompt_used, st=st, prepared=prepared, end_prepared=end_prepared,
                 model_id=model_id, engine_name=engine_name, seed=seed, max_frames=int(spec.get("max_frames") or 481),
-                frame_rule=spec["frame_rule"], emit=emit, cancel=cancel)
+                frame_rule=spec["frame_rule"], emit=emit, cancel=cancel,
+                sources={"inicio": input_copy, "final": end_copy if p.end_image else None}, fit_mode=p.fit_mode)
         except Exception as e:
             if cancel.is_set():
                 raise GenerationCancelled("Generación cancelada") from e
@@ -503,7 +506,7 @@ def _external_audio(p: "GenParams") -> bool | str:
     return False
 
 
-_ENGINE_EXTRA = ("pipeline", "segments", "audio", "sheet", "ic_lora")
+_ENGINE_EXTRA = ("pipeline", "segments", "audio", "sheet", "ic_lora", "ic_topology")
 
 
 def _extra_for_trace(req_extra: dict, job: Path, user_extra: dict) -> dict:

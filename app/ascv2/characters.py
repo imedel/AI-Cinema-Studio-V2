@@ -585,6 +585,18 @@ def _contain(img: Image.Image, w: int, h: int) -> Image.Image:
     return im
 
 
+SHEET_ORDER = {"cuerpo": 0, "tres_cuartos": 1, "perfil": 2, "expresion": 3, "espalda": 4, "frontal": 5}
+
+
+def sheet_refs(meta: dict) -> list[dict]:
+    """Referencias de la columna de un personaje en la hoja: [principal, hasta 2 vistas más]."""
+    top = best_ref(meta)
+    if top is None:
+        return []
+    others = [r for r in meta.get("refs", []) if r["file"] != top["file"]]
+    return [top, *sorted(others, key=lambda r: SHEET_ORDER.get(r["view"], 9))[:2]]
+
+
 def build_sheet(cast: list[dict], out: Path, width: int, height: int, margin: int = 12) -> dict:
     """Hoja con todos los personajes sobre negro, sin texto (formato de «Ingredients»).
 
@@ -598,12 +610,10 @@ def build_sheet(cast: list[dict], out: Path, width: int, height: int, margin: in
     used = []
     for ci, meta in enumerate(cast):
         x0 = ci * col_w
-        top = best_ref(meta)
-        if top is None:
+        col = sheet_refs(meta)
+        if not col:
             raise CharacterError(f"«{meta['name']}» no tiene imágenes de referencia")
-        others = [r for r in meta.get("refs", []) if r["file"] != top["file"]]
-        order = {"cuerpo": 0, "tres_cuartos": 1, "perfil": 2, "expresion": 3, "espalda": 4, "frontal": 5}
-        others = sorted(others, key=lambda r: order.get(r["view"], 9))[:2]
+        top, others = col[0], col[1:]
         top_h = int(height * (0.6 if others else 1.0))
         panels = [(top, x0, 0, col_w, top_h)]
         if others:
