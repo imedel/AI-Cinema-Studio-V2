@@ -1,4 +1,4 @@
-# AI Studio Cinema V2 (ASCV2) · versión 2.3.1
+# AI Studio Cinema V2 (ASCV2) · versión 2.3.2
 
 **Animar una foto a partir de un texto (Image-to-Video) y crear vídeos que van de un fotograma a
 otro, 100 % en local, en un Mac con Apple Silicon.**
@@ -25,6 +25,10 @@ una pasada a resolución completa). Las opciones que mejor mantienen la identida
 *Versión 2.3.1*: la hoja de referencia ya no se ve dentro del vídeo (receta oficial de Lightricks + detector y
 repetición automática), **hasta 20 s** con la hoja en tramos de 5 s encadenados, y **selector de motor** en
 Fotograma a fotograma (LTX-2.5 ★ o Wan2.2 A14B experimental).
+*Versión 2.3.2*: **la misma cara de principio a fin** en *Animar imagen*: el vídeo empieza desde la hoja (tu
+imagen como escenario, como se entrenó *Ingredients*), IC-LoRA a 1,3 (flujo oficial), hoja con la cara en
+grande y el giro completo, **identidad facial** (YuNet + SFace) para verificar las fotos del avatar, completar
+su kit y vigilar la cara en el vídeo, y relevo entre tramos por el fotograma con la cara más parecida.
 Ver [CHANGELOG](CHANGELOG.md).
 
 ```
@@ -152,6 +156,17 @@ Todas están verificadas contra el código fuente de las librerías en los commi
 
 ## 4. Estado de las pruebas
 
+- **2.3.2**: 174 pruebas automáticas. La nueva `test_v232.py` comprueba:
+  - `inicio` y `fuerza` (rango, Fotograma a fotograma siempre `imagen`) y el comando LTX sin `--image` en el
+    fotograma 0 y con `--lora … 1.3`;
+  - la hoja v2 (cara en grande, giro, escenario, recorte de la cara y su invalidación) y su descripción por
+    posiciones;
+  - `face_id.py` con un sustituto de YuNet/SFace (caja de recorte, curva del vídeo, últimos fotogramas) y
+    `faceid` (veredicto, relevo, candidatas, resumen);
+  - la unión de tramos recortada en el relevo;
+  - de punta a punta: repetición por cara que deriva (y quedarse el primero si el reintento es peor) y
+    tramos con relevo en el fotograma 116;
+  - el asesor (inicio, fuerza, vigilar, kit) y la API (`/faces`, `/kit`, `starts`, `strength`).
 - **2.3.1**: 158 pruebas automáticas. La nueva `test_v231.py` comprueba:
   - el reparto en tramos (5/10/15/20 s) y del texto por frases;
   - el detector de hoja (escenas frente a hoja copiada, con ruido o mezclada) y la racha mínima;

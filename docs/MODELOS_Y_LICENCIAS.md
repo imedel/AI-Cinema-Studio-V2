@@ -20,6 +20,8 @@ que queda registrado en `models/models.lock.json` junto con el SHA-256 de cada a
 | prompt-vlm | `mlx-community/Qwen3-VL-4B-Instruct-4bit` | 3,1 GB | mejora de prompt **mirando la foto** (2.0) | Apache 2.0 | opcional (con «mejora del texto» en el asistente o desde el Estudio) |
 | eval-dinov2 | `facebook/dinov2-small` | 0,09 GB | métricas | Apache 2.0 | se baja al evaluar |
 | eval-clip | `openai/clip-vit-base-patch32` | 0,61 GB | métricas | MIT | se baja al evaluar |
+| face-yunet | `opencv/face_detection_yunet` (`face_detection_yunet_2023mar.onnx`) | 0,0002 GB | detector de caras de la identidad facial (2.3.2) | MIT | con face-sface |
+| face-sface | `opencv/face_recognition_sface` (`face_recognition_sface_2021dec.onnx`) | 0,039 GB | identidad facial: verificar fotos del avatar, vigilar la cara, relevo entre tramos (2.3.2) | Apache 2.0 | opcional (Gestor de modelos, Avatares) |
 | tts-clone | `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit` | 3,1 GB | clonar voces y narrar (2.1) | Apache 2.0 | opcional (pestaña Voces) |
 | tts-design | `mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit` | 3,1 GB | voces predefinidas y diseñadas (2.1) | Apache 2.0 | opcional (pestaña Voces) |
 | flux2-klein-4b | `black-forest-labs/FLUX.2-klein-4B` (formato diffusers) | 15,9 GB (≈ 8,6 GB en memoria a 8 bits) | crear y completar imágenes de personajes; colocarlos en los fotogramas (2.2) | Apache 2.0 | opcional (Personajes) |

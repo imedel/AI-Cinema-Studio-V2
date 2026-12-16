@@ -2,7 +2,7 @@
 
 // 2.2.1: versión de esta interfaz. Si el servidor es de otra versión (el navegador guardó un app.js viejo
 // tras actualizar), se recarga una vez para coger la interfaz nueva.
-const APP_VERSION = "2.3.1";
+const APP_VERSION = "2.3.2";
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const view = $("#view");
@@ -11,12 +11,12 @@ const S = {
   studio: { preset: "draft", engine: "", upload: null, uploadUrl: null, task: null, result: null,
     audio: { on: false, source: "voice", mode: "replace", fit: "extend", volume: 1 }, subs: { on: false, source: "auto", burn: true }, saveTo: null,
     // 2.3 · personaje en la imagen del Estudio (vista previa con FLUX.2) y recomendaciones
-    cast: { on: false, items: [], dialogo: [], interaccion: "", voz: "ninguna", identidad: "auto", integrar: false, comprobar: false, topologia: "single", vestuario: true },
+    cast: { on: false, items: [], dialogo: [], interaccion: "", voz: "ninguna", identidad: "auto", integrar: false, comprobar: false, topologia: "single", vestuario: true, inicio: "referencia", fuerza: 1.3, vigilar: true },
     compose: { task: null, result: null, original: null, used: false } },
   voices: null,
   flf: { flf: true, preset: "draft", upload: null, uploadUrl: null, endUpload: null, endUrl: null, endStrength: 1.0, task: null, result: null,
     // 2.2 · personajes en la escena
-    cast: { on: false, items: [], dialogo: [], interaccion: "", voz: "ltx", identidad: "auto", integrar: false, comprobar: false, topologia: "single", vestuario: true } },
+    cast: { on: false, items: [], dialogo: [], interaccion: "", voz: "ltx", identidad: "auto", integrar: false, comprobar: false, topologia: "single", vestuario: true, fuerza: 1.3, vigilar: true } },
   chars: null,
 };
 
@@ -989,7 +989,8 @@ function castBody(ss) {
     dialogo: c.dialogo.filter((d) => ids.has(d.id) && (d.texto || "").trim()), interaccion: c.interaccion || "",
     voz: c.voz, identidad: c.identidad, integrar: !!c.integrar && !(ss.compose && ss.compose.used), comprobar: !!c.comprobar,
     topologia: c.topologia || "single", vestuario: c.vestuario !== false, lang: enhLang(ss),
-    muestreador: c.muestreador || "cfgpp", reintentar: c.reintentar !== false };
+    muestreador: c.muestreador || "cfgpp", reintentar: c.reintentar !== false,
+    inicio: ss.flf ? "imagen" : c.inicio || "referencia", fuerza: c.fuerza ?? 1.3, vigilar: !!c.vigilar };
 }
 function charThumb(ch, size = 56) {
   const r = (ch.refs || []).find((x) => x.view === "frontal") || (ch.refs || [])[0];
@@ -1046,7 +1047,13 @@ async function drawCast(ss) {
         <p class="help">${(c.topologia || "single") === "single" ? "Una pasada a resolución completa con la hoja en todos los pasos: la topología del flujo oficial de Lightricks para Ingredients. Tarda en torno al doble." : c.topologia === "stage2" ? "Dos etapas, y el refinado final también consulta la hoja (como el código de referencia de Lightricks). Algo más de memoria." : "Dos etapas; el refinado final no ve la hoja. Lo más rápido, pero la cara puede cambiar en el último paso y es más fácil que la hoja aparezca dentro del vídeo."}</p>
         ${(c.topologia || "single") === "single" ? `<label class="small" style="margin-top:8px">Muestreador</label>${seg("samp", cd.samplers || {}, c.muestreador || "cfgpp")}
         <p class="help">${(c.muestreador || "cfgpp") === "cfgpp" ? "El del flujo oficial: aplica en cada paso un texto negativo («reference sheet, collage, split screen…») que ayuda a que la hoja no aparezca dentro del vídeo. Hace dos pasadas por paso (≈2× tiempo)." : "Más rápido, sin texto negativo: es más fácil que la hoja se vea en el vídeo."}</p>` : ""}
-        <label class="check" style="margin-top:6px"><input type="checkbox" id="castretry" ${c.reintentar !== false ? "checked" : ""}> <span>Si la hoja aparece dentro del vídeo, repetir una vez con otra semilla <span class="faint">(se compara cada fotograma con la hoja; se queda el intento con menos hoja)</span></span></label>` : ""}
+        <label class="check" style="margin-top:6px"><input type="checkbox" id="castretry" ${c.reintentar !== false ? "checked" : ""}> <span>Si la hoja aparece dentro del vídeo${c.vigilar ? " o la cara se aleja del personaje" : ""}, repetir una vez con otra semilla <span class="faint">(se queda el mejor intento)</span></span></label>
+        ${ss.flf ? "" : `<label class="small" style="margin-top:8px">Cómo empieza el vídeo</label>${seg("inicio", cd.starts || {}, c.inicio || "referencia")}
+        <p class="help">${(c.inicio || "referencia") === "referencia" ? "Tu imagen entra en la hoja como <b>escenario</b> y nada fija el primer fotograma: es como se entrenó Ingredients y como lo usa el flujo oficial de Lightricks, y la cara se mantiene mejor. El vídeo ocurre en ese lugar, pero el primer fotograma no es idéntico a tu foto. Mejor una foto del lugar sin personas." : "El vídeo empieza exactamente en tu imagen. Ingredients se entrenó sin fijar el primer fotograma: si la cara de tu imagen no coincide con la de la hoja, el modelo las mezcla y la persona puede cambiar."}</p>`}
+        <label class="small" style="margin-top:8px" for="castforce">Fuerza de la hoja (IC-LoRA): <b id="castforcev">${fmtNum(c.fuerza ?? 1.3)}</b></label>
+        <input type="range" id="castforce" min="${(cd.strength || {}).min ?? 0.8}" max="${(cd.strength || {}).max ?? 1.6}" step="0.1" value="${c.fuerza ?? 1.3}">
+        <p class="help">1,3 es la del flujo oficial de Lightricks; la ficha sugiere empezar en 1,0. Más fuerza pega más cara, pelo y ropa a la hoja; si la hoja aparece en el vídeo o los colores se saturan, baja a 1,1–1,2.</p>
+        <label class="check" style="margin-top:6px"><input type="checkbox" id="castwatch" ${c.vigilar && m.faceid ? "checked" : ""} ${m.faceid ? "" : "disabled"}> <span>Vigilar la cara en cada tramo <span class="faint">(SFace mide si sigue siendo la misma persona; repite el tramo que se aleja y hace el relevo entre tramos en el fotograma más parecido)</span>${m.faceid ? "" : ' · <button class="small" id="dlface">Descargar Identidad facial · 39 MB</button>'}</span></label>` : ""}
         <p class="help">${m.ingredients && ltx25 ? "Hoja de referencia: une las fotos de todos los personajes en una lámina y el modelo la consulta durante todo el vídeo (IC-LoRA «Ingredients» de Lightricks). Es lo que mejor mantiene cara, pelo y ropa." : `Para la hoja de referencia instala LTX-2.5 q8 y la IC-LoRA «Ingredients» (1,3 GB) en el <a href="#/modelos">Gestor de modelos</a>. Sin ella, la identidad se mantiene con los dos fotogramas y la descripción del aspecto (mejor si los personajes ya están en los fotogramas).`}</p></div>
       ${ss.flf ? `<label class="check"><input type="checkbox" id="castcomp" ${c.integrar ? "checked" : ""} ${m.flux ? "" : "disabled"}> <span>Colocar a los personajes en los fotogramas con FLUX.2 <span class="faint">(si tus fotos no los incluyen; se compone a ≈1 megapíxel con 3 vistas de cada uno)</span>${m.flux ? "" : ' · <button class="small" id="dlflux">Descargar FLUX.2 [klein] 4B · 16 GB</button>'}</span></label>
       ${c.integrar ? `<label class="check" style="margin-left:26px"><input type="checkbox" id="castvest" ${c.vestuario !== false ? "checked" : ""}> <span>Vestuario fijo: el fotograma final se compone mirando también el inicial, para que no cambien la ropa ni el peinado</span></label>` : ""}`
@@ -1084,6 +1091,21 @@ async function drawCast(ss) {
   $$("[data-topo]").forEach((b) => (b.onclick = () => { c.topologia = b.dataset.topo; drawCast(ss); }));
   $$("[data-samp]").forEach((b) => (b.onclick = () => { c.muestreador = b.dataset.samp; drawCast(ss); }));
   $("#castretry")?.addEventListener("change", (e) => { c.reintentar = e.target.checked; drawRecs(ss); });
+  $$("[data-inicio]").forEach((b) => (b.onclick = () => { c.inicio = b.dataset.inicio; renderStudio(); }));
+  $("#castforce")?.addEventListener("input", (e) => { c.fuerza = +e.target.value; $("#castforcev").textContent = fmtNum(c.fuerza); });
+  $("#castforce")?.addEventListener("change", () => drawRecs(ss));
+  $("#castwatch")?.addEventListener("change", (e) => { c.vigilar = e.target.checked; drawCast(ss); });
+  $("#dlface")?.addEventListener("click", (ev) => guard(async () => {
+    ev.preventDefault(); await api("/api/models/download", { method: "POST", json: { ids: ["face-sface"] } });
+    toast("Descarga de «Identidad facial» iniciada (Gestor de modelos, 39 MB)", "ok"); ev.target.disabled = true;
+    const wait = async () => {
+      if (!$("#castbox")) return;
+      const cd = await charsData(true).catch(() => null);
+      if (cd && cd.models.faceid) { toast("Identidad facial instalada", "ok"); c.vigilar = true; return drawCast(ss); }
+      pollers.set("faceid", setTimeout(wait, 4000));
+    };
+    wait();
+  }, ev.target));
   if (!ss.flf) drawCompose(ss, m);
   $("#castchk")?.addEventListener("change", (e) => { c.comprobar = e.target.checked; drawRecs(ss); });
   $("#dldino")?.addEventListener("click", (ev) => guard(async () => {
@@ -1112,7 +1134,9 @@ function drawCompose(ss, models) {
   const c = ss.cast; const cp = ss.compose; const r = cp.result;
   const running = cp.task && !r;
   const sim = r && r.similarity ? Object.entries(r.similarity).map(([n, v]) => `<span class="pill ${v >= 0.6 ? "ok" : v >= 0.45 ? "warn" : "err"}" title="Parecido DINOv2 con sus fotos de referencia (coseno, 1 = idéntico). Compara versiones: la más alta suele ser la más fiel.">${esc(n)}: parecido ${fmtNum(v, 2)}</span>`).join(" ") : "";
-  box.innerHTML = `<h3 style="margin:8px 0 0">Colocar en la imagen <span class="rec" title="Recomendado para un personaje fiel">★ Recomendado</span></h3>
+  const fromSheet = (c.inicio || "referencia") === "referencia" && c.identidad !== "anclas" && c.voz !== "guardada" && models.ingredients;
+  box.innerHTML = `<h3 style="margin:8px 0 0">Colocar en la imagen ${fromSheet ? '<span class="faint small">(opcional: con «Desde la hoja» no hace falta)</span>' : '<span class="rec" title="Recomendado para un personaje fiel">★ Recomendado</span>'}</h3>
+    ${fromSheet ? '<p class="help" style="margin:0">Con «Cómo empieza el vídeo: desde la hoja» el personaje sale de la hoja y tu imagen es el escenario: no hace falta añadirlo a la imagen. Úsalo solo si eliges «Exactamente tu imagen».</p>' : ""}
     <p class="help" style="margin:0">FLUX.2 [klein] coloca al personaje en tu imagen a ≈1 megapíxel usando 3 vistas suyas (frontal, cuerpo entero y tres cuartos) y conserva el resto de la escena. Revisa la cara <b>antes</b> de crear el vídeo: si no es él, pide otra versión.</p>
     ${models.flux ? "" : `<div class="note warn small">Hace falta FLUX.2 [klein] 4B (16 GB, sin cuenta). <button class="small" id="dlflux2">Descargar</button></div>`}
     <div class="row"><button class="primary" id="compgo" ${models.flux && ss.upload && c.items.length && !running ? "" : "disabled"}>✨ ${r ? "Otra versión" : "Añadir a la imagen (vista previa)"}</button>
@@ -1162,6 +1186,9 @@ function drawRecs(ss) {
     const act = (it) => !it.action ? "" : it.action === "modelos" ? '<a href="#/modelos" class="small">Gestor de modelos</a>'
       : it.action === "flux" ? '<button class="small" data-recdl="flux2-klein-4b">Descargar FLUX.2</button>' : it.action === "dino" ? '<button class="small" data-recdl="eval-dinov2">Descargar DINOv2</button>'
       : it.action === "componer" ? '<button class="small" data-recgo="compose">Ir a «Añadir a la imagen»</button>'
+      : it.action === "faceid" ? '<button class="small" data-recdl="face-sface">Descargar Identidad facial (39 MB)</button>'
+      : it.action.startsWith("kit:") ? `<button class="small" data-reckit="${esc(it.action.slice(4))}">✨ Completar kit</button>`
+      : it.action.startsWith("caras:") ? `<button class="small" data-recfaces="${esc(it.action.slice(6))}">Analizar caras</button>`
       : it.action.startsWith("editar:") ? `<button class="small" data-recedit="${esc(it.action.slice(7))}">Editar avatar</button>` : "";
     const hasPatch = Object.keys(r.patch).length > 0;
     box.innerHTML = `<div class="recs"><div class="row between"><h3 style="margin:0">★ Opciones recomendadas para un personaje fiel</h3><span class="pill ${r.pending ? "accent" : "ok"}">${esc(r.summary)}</span></div>
@@ -1173,6 +1200,8 @@ function drawRecs(ss) {
     $("#recapply")?.addEventListener("click", () => applyRecs(ss, r.patch));
     $$("[data-recdl]", box).forEach((b) => (b.onclick = (ev) => guard(async () => { await api("/api/models/download", { method: "POST", json: { ids: [b.dataset.recdl] } }); toast("Descarga iniciada (Gestor de modelos)", "ok"); b.disabled = true; }, ev.target)));
     $$("[data-recedit]", box).forEach((b) => (b.onclick = () => openCharEditor(b.dataset.recedit, ss)));
+    $$("[data-reckit]", box).forEach((b) => (b.onclick = (ev) => charTask(b.dataset.reckit, "kit", ev.target, ss)));
+    $$("[data-recfaces]", box).forEach((b) => (b.onclick = (ev) => charTask(b.dataset.recfaces, "faces", ev.target, ss)));
     $$("[data-recgo]", box).forEach((b) => (b.onclick = () => $("#composebox")?.scrollIntoView({ behavior: "smooth", block: "center" })));
     markStars(ss);
   }, 300);
@@ -1185,7 +1214,7 @@ function applyRecs(ss, patch) {
     else if (k === "mode") { ss.mode = v; ss.steps = null; }
     else if (k === "resolution") ss.resolution = v;
     else if (k === "sec") ss.sec = v;
-    else if (["identidad", "topologia", "integrar", "comprobar", "vestuario", "muestreador", "reintentar"].includes(k)) c[k] = v;
+    else if (["identidad", "topologia", "integrar", "comprobar", "vestuario", "muestreador", "reintentar", "inicio", "fuerza", "vigilar"].includes(k)) c[k] = v;
   }
   if (patch.mode || patch.resolution || patch.sec) ss.advOpen = true;
   toast("Recomendaciones aplicadas: revisa los ★ y cambia lo que quieras", "ok");
@@ -1201,8 +1230,9 @@ function markStars(ss) {
   if (!ss.flf) opt("#engine", b.engine); else opt("#flfengine", b.engine);
   const dr = $("#durrec"); if (dr) dr.innerHTML = b.sec ? `<span class="rec">★ ${fmtNum(b.sec)} s recomendado con personaje</span>` : "";
   const star = (sel, want) => $$(sel).forEach((el) => { el.querySelector(".rec")?.remove(); const key = Object.values(el.dataset)[0]; if (want != null && String(key) === String(want)) el.insertAdjacentHTML("beforeend", ' <span class="rec">★</span>'); });
-  star("[data-ident]", b.identidad); star("[data-topo]", b.topologia); star("[data-samp]", b.muestreador);
-  for (const [id, k] of [["#castcomp", "integrar"], ["#castvest", "vestuario"], ["#castchk", "comprobar"], ["#castretry", "reintentar"]]) {
+  star("[data-ident]", b.identidad); star("[data-topo]", b.topologia); star("[data-samp]", b.muestreador); star("[data-inicio]", b.inicio);
+  const fl = $("label[for=castforce]"); if (fl) { fl.querySelector(".rec")?.remove(); if (b.fuerza != null) fl.insertAdjacentHTML("beforeend", ` <span class="rec">★ ${fmtNum(b.fuerza)}</span>`); }
+  for (const [id, k] of [["#castcomp", "integrar"], ["#castvest", "vestuario"], ["#castchk", "comprobar"], ["#castretry", "reintentar"], ["#castwatch", "vigilar"]]) {
     const el = $(id); if (!el) continue; const lab = el.closest("label"); lab.querySelector(".rec")?.remove();
     if (b[k]) lab.insertAdjacentHTML("beforeend", ' <span class="rec">★</span>');
   }
@@ -1229,14 +1259,48 @@ function sheetCheckHtml(t) {
     if (!sc) return "";
     const where = n ? `Tramo ${n}: ` : "";
     if (sc.error) return `${where}no se pudo comprobar (${esc(sc.error)})`;
+    const byLeak = !sc.reason || sc.reason.includes("hoja");
+    if (sc.retried && !byLeak) return `${where}la cara se alejaba del personaje y se repitió con otra semilla (se quedó el ${sc.kept === "reintento" ? "segundo" : "primer"} intento, el más parecido)${sc.leak ? `; <b>la hoja aparece</b> en ${sc.frames} fotogramas` : "; la hoja no aparece ✓"}`;
     if (sc.retried && sc.kept === "reintento" && !sc.leak) return `${where}la hoja apareció (${sc.first.frames} fotogramas) y se repitió con otra semilla: el vídeo final no la muestra ✓`;
     if (sc.retried) return `${where}<b>la hoja aparece</b> (${sc.frames} fotogramas, también tras repetir). Prueba otra semilla, un plano más cercano o menos movimiento de cámara.`;
     if (sc.leak) return `${where}<b>la hoja aparece</b> en ${sc.frames} fotogramas (desde el segundo ${fmtNum(sc.seconds[0][0])}). Activa «repetir si la hoja aparece» o prueba otra semilla.`;
     return `${where}la hoja no aparece en el vídeo ✓`;
   };
   const rows = checks.map(one).filter(Boolean);
-  return (chain ? `<dt>Tramos</dt><dd class="small">${chain.segments.length} tramos de 5 s con la hoja, unidos (${chain.joined.frames} fotogramas)</dd>` : "") +
-    (rows.length ? `<dt>Hoja en el vídeo</dt><dd class="small">${rows.join("<br>")}</dd>` : "");
+  const cut = chain ? chain.segments.filter((s) => s.handoff_frame != null && s.handoff_frame < 120).length : 0;
+  return (chain ? `<dt>Tramos</dt><dd class="small">${chain.segments.length} tramos de 5 s con la hoja, unidos (${chain.joined.frames} fotogramas)${cut ? ` · relevo en el fotograma con la cara más parecida en ${cut} ${cut === 1 ? "unión" : "uniones"}` : ""}</dd>` : "") +
+    (rows.length ? `<dt>Hoja en el vídeo</dt><dd class="small">${rows.join("<br>")}</dd>` : "") + identityHtml(t);
+}
+
+// 2.3.2 · ¿Sigue siendo la misma cara? (SFace: misma persona si el coseno ≥ 0,363)
+function identityHtml(t) {
+  const id = (t.characters || {}).identity; if (!id) return "";
+  if (id.error) return `<dt>Identidad facial</dt><dd class="small">No se pudo medir: ${esc(id.error)}</dd>`;
+  const rows = Object.entries(id.characters || {}).map(([n, c]) => {
+    if (!c.with_face) return `«${esc(n)}»: no se ve su cara en el vídeo`;
+    const th = id.threshold || 0.363; const ok = c.median >= th;
+    const pts = (c.curve || []).filter((p) => p[1] != null);
+    const spark = pts.length > 1 ? `<svg viewBox="0 0 120 28" width="120" height="28" style="vertical-align:middle" aria-label="Parecido a lo largo del vídeo"><line x1="0" x2="120" y1="${28 - th * 28}" y2="${28 - th * 28}" stroke="currentColor" stroke-dasharray="2 2" opacity=".4"/><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${pts.map((p, i) => `${(i / (pts.length - 1)) * 120},${(28 - Math.max(0, Math.min(1, p[1])) * 28).toFixed(1)}`).join(" ")}"/></svg>` : "";
+    return `«${esc(n)}»: ${ok ? "✓ misma persona" : "⚠ <b>no parece la misma persona</b>"} (parecido mediano ${fmtNum(c.median)}, umbral ${fmtNum(th)}) ${spark} · cara de ≈${fmtNum(Math.round(c.face_h_median || 0))} px${(c.face_h_median || 0) < 96 ? " <b>(pequeña: acerca la cámara)</b>" : ""}`;
+  });
+  return rows.length ? `<dt>Identidad facial</dt><dd class="small">${rows.join("<br>")}</dd>` : "";
+}
+
+// 2.3.2 · Tareas de un avatar: analizar caras («faces») o completar el kit de identidad («kit»)
+async function charTask(cid, kind, btn, ss, onDone) {
+  return guard(async () => {
+    const t = await api(`/api/characters/${encodeURIComponent(cid)}/${kind}`, { method: "POST", json: {} });
+    toast(kind === "kit" ? "Completando el kit de identidad (cola de la GPU)…" : "Analizando las caras…", "ok");
+    if (btn) btn.disabled = true;
+    pollTask(t.id, async (tk) => {
+      if (tk.state === "done") {
+        await charsData(true); charsChanged(ss);
+        const r = (tk.result || {}).result || {}; const picks = ((tk.result || {}).character || {}).picks || [];
+        toast(kind === "kit" ? `Kit listo${picks.length ? `: ${picks.map((p) => `${p.view} (${p.why})`).join(", ")}` : ""}` : `Caras analizadas: ${r.text || "listo"}`, r.level === "warn" ? "err" : "ok");
+        if (onDone) onDone(tk); else if (ss) drawRecs(ss);
+      } else if (tk.state === "error") { toast(tk.error || "Error", "err"); if (btn) btn.disabled = false; }
+    });
+  }, btn);
 }
 
 function castResultHtml(t) {
@@ -1269,7 +1333,7 @@ async function drawAvatars() {
     : !cd.characters.length ? '<p class="muted">Aún no tienes avatares. Pulsa <b>＋ Crear avatar</b>: nombre, aspecto y unas fotos (o créalas con FLUX.2 desde el aspecto).</p>'
     : `<div class="slots wide">${cd.characters.map((ch) => `<div class="slot" style="display:flex;gap:10px;align-items:center">
       ${charThumb(ch, 72)}<div style="flex:1;min-width:0"><b>${esc(ch.name)}</b>${ch.rol ? ` <span class="faint">· ${esc(ch.rol)}</span>` : ""}
-        <div><span class="pill ${lvlPill[ch.advice.level]}" title="${esc(ch.advice.summary)}">${ch.advice.have}/${ch.advice.recommended} imágenes</span>${ch.voice_id ? ' <span class="pill">🗣 voz</span>' : ""}${inScene(ch.id) ? ' <span class="pill accent">en la escena</span>' : ""}</div>
+        <div><span class="pill ${lvlPill[ch.advice.level]}" title="${esc(ch.advice.summary)}">${ch.advice.have}/${ch.advice.recommended} imágenes</span>${ch.voice_id ? ' <span class="pill">🗣 voz</span>' : ""}${inScene(ch.id) ? ' <span class="pill accent">en la escena</span>' : ""}${ch.face ? ` <span class="pill ${ch.face.level === "ok" && ch.face.kit.complete ? "ok" : "warn"}" title="${esc(ch.face.text)}">${ch.face.kit.complete ? "kit completo" : `kit ${5 - ch.face.kit.missing.length}/5`}${ch.face.level === "ok" ? " · caras ✓" : ""}</span>` : ""}</div>
         <div class="row" style="margin-top:6px;gap:6px"><button class="small" data-avuse="${esc(ch.id)}" ${inScene(ch.id) ? "disabled" : ""}>Usar en Fotograma a fotograma</button>
           <button class="small ghost" data-avedit="${esc(ch.id)}">Editar</button><button class="small ghost danger" data-avdel="${esc(ch.id)}">Borrar</button></div></div></div>`).join("")}</div>`;
   $$("[data-avedit]").forEach((b) => (b.onclick = () => openCharEditor(b.dataset.avedit, null)));
@@ -1336,6 +1400,27 @@ async function newCharacter(ss, toScene = false) {
   }, ev.target);
 }
 
+// 2.3.2 · Kit de identidad para vídeo (ficha de Ingredients: primer plano de la cara + giro) y caras verificadas
+function faceKitHtml(ch, cd) {
+  const f = ch.face || {}; const kit = f.kit || { missing: [], labels: {} }; const m = cd.models;
+  const lvl = f.level === "ok" && kit.complete ? "" : "warn";
+  return `<div class="note small ${lvl}"><b>🎭 Kit de identidad para vídeo</b> <span class="faint">(lo que pide la hoja de Ingredients: la cara en grande y su giro)</span>
+    <div class="row" style="gap:10px;align-items:flex-start;margin-top:6px">${f.panel_url ? `<img src="${esc(f.panel_url)}" alt="Cara recortada para la hoja" style="width:72px;height:96px;object-fit:cover;border-radius:8px">` : ""}
+    <div style="flex:1;min-width:0"><div>${(kit.views || []).map((v) => `${kit.missing.includes(v) ? "✗" : "✓"} ${esc(kit.labels[v] || v)}`).join(" · ")}</div>
+      <div class="muted" style="margin-top:4px">${esc(f.text || "")}</div></div></div>
+    <div class="row" style="margin-top:6px"><button class="small" id="chkit" ${(!kit.missing.length || m.flux) && ch.refs.length ? "" : "disabled"}>✨ ${kit.missing.length ? `Completar kit (${kit.missing.length} vistas)` : "Revisar kit"}</button>
+      <button class="small" id="chfaces" ${m.faceid && ch.refs.length ? "" : "disabled"}>Analizar caras</button>
+      ${m.faceid ? "" : '<button class="small" id="chdlface">Descargar Identidad facial · 39 MB</button>'}</div>
+    <p class="help" style="margin:6px 0 0">«Completar kit» crea con FLUX.2 las vistas que faltan${m.faceid ? " (dos versiones de cada una; se guarda la que más se parece a tu primer plano)" : ""} y analiza las caras. «Analizar caras» comprueba con SFace que todas las fotos son la misma persona (umbral 0,363 de OpenCV) y recorta tu cara en grande para la hoja.</p></div>`;
+}
+function refFaceBadge(ch, r) {
+  const x = ((ch.face || {}).info || {}).refs?.[r.file]; if (!x) return "";
+  if (!x.faces) return `<div class="small faint">${r.view === "espalda" ? "de espaldas" : "sin cara detectada"}</div>`;
+  if (x.anchor) return `<div class="small"><span class="pill ok">cara principal</span> ${fmtNum(Math.round(x.face_h))} px</div>`;
+  const ok = x.sim != null && x.sim >= 0.363;
+  return `<div class="small"><span class="pill ${ok ? "ok" : "warn"}" title="Parecido con el primer plano principal (SFace; misma persona si ≥ 0,363)">${ok ? "✓" : "⚠"} ${fmtNum(x.sim)}</span> ${fmtNum(Math.round(x.face_h))} px</div>`;
+}
+
 async function openCharEditor(cid, ss) {
   const [cd, vd] = await Promise.all([charsData(true), voicesData().catch(() => ({ voices: [] }))]);
   let ch = await api(`/api/characters/${encodeURIComponent(cid)}`);
@@ -1360,9 +1445,10 @@ async function openCharEditor(cid, ss) {
       <div class="note ${a.level === "ok" ? "" : a.level === "err" ? "err" : "warn"} small"><b>Imágenes de referencia: ${a.have} de ${a.recommended} recomendadas</b> <span class="faint">(mínimo ${a.minimum}, máximo ${a.maximum})</span><br>${esc(a.summary)}
         <ul style="margin:6px 0 0;padding-left:18px">${a.needed_views.map((v) => `<li>${v.ok ? "✓" : "✗"} <b>${esc(v.label)}</b> — <span class="muted">${esc(v.why)}</span></li>`).join("")}</ul>
         ${a.issues.length ? `<ul style="margin:6px 0 0;padding-left:18px">${a.issues.map((i) => `<li>${i.level === "err" ? "⛔" : "⚠"} ${esc(i.text)}</li>`).join("")}</ul>` : ""}</div>
+      ${faceKitHtml(ch, cd)}
       <div class="slots">${ch.refs.map((r) => `<div class="slot"><img src="${esc(r.url)}" alt="" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px">
           <select data-rview="${esc(r.file)}" class="small">${Object.entries(cat.views).map(([k, v]) => `<option value="${k}" ${r.view === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
-          <div class="row small between"><span class="faint">${r.width}×${r.height}${r.generated ? " · IA" : ""}</span><button class="small ghost" data-rdel="${esc(r.file)}" aria-label="Quitar imagen">✕</button></div></div>`).join("")}</div>
+          <div class="row small between"><span class="faint">${r.width}×${r.height}${r.generated ? " · IA" : ""}</span><button class="small ghost" data-rdel="${esc(r.file)}" aria-label="Quitar imagen">✕</button></div>${refFaceBadge(ch, r)}</div>`).join("")}</div>
       ${ch.refs.length < cat.max_refs ? `<div class="row"><select id="newview">${Object.entries(cat.views).map(([k, v]) => `<option value="${k}" ${a.missing_views[0] === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>
         <button id="addref">＋ Subir imagen</button><input type="file" id="reffile" accept="image/*" hidden></div>` : ""}
       <div class="row"><button class="small" id="genport" ${cd.models.flux ? "" : "disabled"}>✨ Crear retrato desde el aspecto</button>
@@ -1407,6 +1493,10 @@ async function openCharEditor(cid, ss) {
     }, ev.target);
     E("#genport").onclick = gen("retrato");
     E("#genviews").onclick = gen("vistas");
+    const after = async () => { ch = await api(`/api/characters/${encodeURIComponent(cid)}`); redraw(); };
+    E("#chfaces")?.addEventListener("click", (ev) => guard(async () => { await save(); await charTask(cid, "faces", ev.target, ss, after); }, ev.target));
+    E("#chkit")?.addEventListener("click", (ev) => guard(async () => { await save(); await charTask(cid, "kit", ev.target, ss, after); }, ev.target));
+    E("#chdlface")?.addEventListener("click", (ev) => guard(async () => { await api("/api/models/download", { method: "POST", json: { ids: ["face-sface"] } }); toast("Descarga de «Identidad facial» iniciada (Gestor de modelos, 39 MB)", "ok"); ev.target.disabled = true; }, ev.target));
   };
   redraw();
 }

@@ -64,6 +64,19 @@ SAMPLERS = {
     "cfgpp": "Euler ancestral CFG++ con texto negativo (flujo oficial de Lightricks)",
     "euler": "Euler (más rápido, sin texto negativo)",
 }
+# 2.3.2 · Cómo empieza el vídeo en «Animar imagen» con la hoja. La IC-LoRA Ingredients se entrenó SIN condicionar
+# el primer fotograma (ficha: «first_frame_conditioning_p 0.0») y el flujo oficial no ancla ninguna imagen: la hoja
+# es la única referencia («bypass» activado). Con «referencia» la imagen del usuario entra en la hoja como panel
+# del escenario («one clean location panel», ficha) y nada fija el fotograma 0: es lo entrenado.
+STARTS = {
+    "referencia": "Desde la hoja: tu imagen es el escenario (como se entrenó Ingredients)",
+    "imagen": "Exactamente tu imagen como primer fotograma",
+}
+# 2.3.2 · Fuerza de la IC-LoRA (``--lora RUTA FUERZA``). La ficha recomienda 1,0 («the weights ship pre-scaled»);
+# el flujo oficial de ComfyUI de Lightricks para Ingredients la carga a 1,3 (LTXICLoRALoaderModelOnly,
+# strength_model 1.3). Se recomienda 1,3 cuando la cara deriva; el rango es el de un ajuste fino razonable.
+DEFAULT_LORA_STRENGTH = 1.3
+LORA_STRENGTH_MIN, LORA_STRENGTH_MAX = 0.8, 1.6
 DEFAULT_TOPOLOGY = "single"  # 2.3.1: la del flujo oficial; «standard» a media resolución dejaba ver la hoja
 COMPOSE_ORDER = ("frontal", "cuerpo", "tres_cuartos", "perfil", "expresion", "espalda")
 DIALOGUE_SR = 24000
@@ -80,7 +93,7 @@ def ingredients_available(model_id: str | None) -> bool:
     return bool(model_id and model_id.startswith("ltx25") and manifest.is_installed(INGREDIENTS_ID))
 
 
-def validate(block) -> dict | None:
+def validate(block, workflow: str = "i2v") -> dict | None:
     """Petición de la interfaz → bloque limpio (o ``None`` si no hay personajes)."""
     if not block:
         return None
@@ -152,12 +165,25 @@ def validate(block) -> dict | None:
     sampler = block.get("muestreador") or "cfgpp"
     if sampler not in SAMPLERS:
         raise CastError("Muestreador de la hoja desconocido")
+    inicio = block.get("inicio") or "imagen"
+    if inicio not in STARTS:
+        raise CastError("Inicio del vídeo desconocido")
+    if workflow == "flf":
+        inicio = "imagen"  # Fotograma a fotograma: los dos fotogramas son anclas por definición
+    fuerza = block.get("fuerza")
+    try:
+        fuerza = DEFAULT_LORA_STRENGTH if fuerza in (None, "") else round(float(fuerza), 2)
+    except (TypeError, ValueError) as e:
+        raise CastError("Fuerza de la IC-LoRA no válida") from e
+    if not LORA_STRENGTH_MIN <= fuerza <= LORA_STRENGTH_MAX:
+        raise CastError(f"La fuerza de la IC-LoRA debe estar entre {LORA_STRENGTH_MIN:g} y {LORA_STRENGTH_MAX:g}")
     return {"cast": clean_cast, "dialogo": clean_dlg,
             "interaccion": " ".join(str(block.get("interaccion") or "").split())[:500],
             "voz": voz, "identidad": ident, "integrar": bool(block.get("integrar")),
             "comprobar": bool(block.get("comprobar")),
             "topologia": topo, "vestuario": bool(block.get("vestuario", True)),
             "muestreador": sampler, "reintentar": bool(block.get("reintentar", True)),
+            "inicio": inicio, "fuerza": fuerza, "vigilar": bool(block.get("vigilar")),
             "lang": block.get("lang") if block.get("lang") in ("en", "es") else "en"}
 
 
@@ -181,39 +207,59 @@ def choose_pipeline(block: dict, model_id: str | None) -> tuple[str, str]:
 
 _VIEW_EN = {"frontal": "a front-facing face close-up", "tres_cuartos": "a three-quarter view", "perfil": "a side profile",
             "cuerpo": "a full-body view", "espalda": "a back view", "expresion": "a smiling close-up"}
+_TURN_EN = {"frontal": "front close-up", "tres_cuartos": "three-quarter view", "perfil": "side profile",
+            "cuerpo": "full-body front view", "espalda": "back view", "expresion": "smiling close-up"}
+SETTING_EN = ("the location of the scene, shown as one clean wide view of the environment (same place, light and "
+              "decor in which the video happens)")
 
 
-def sheet_description(metas: list[dict]) -> str:
-    """Descripción de los paneles de la hoja, como en los ejemplos de la ficha de Ingredients."""
-    n = len(metas)
+def sheet_description(metas: list[dict], setting: bool = False, width: int = 768, height: int = 448) -> str:
+    """Descripción de los paneles de la hoja con su posición, como en los ejemplos de la ficha de Ingredients
+    («**Top Row Left (Character):** …»). 2.3.2: cara en grande + giro (turnaround) + escenario opcional."""
+    lay = chars.sheet_layout(metas, width, height, setting)
     parts = []
-    for i, m in enumerate(metas):
-        views = [_VIEW_EN.get(r["view"], "a view") for r in chars.sheet_refs(m)]
-        where = "" if n == 1 else (f"{'Left' if i == 0 else 'Right' if i == n - 1 else 'Middle'} column "
-                                   if n <= 3 else f"Column {i + 1} ")
+    for c in lay["chars"]:
+        m = c["meta"]
         desc = scene_plan.descriptor(m, "en")
         desc = desc[0].upper() + desc[1:]
-        parts.append(f"**{where}(Character):** {desc}, shown as {', '.join(views[:-1]) + ' and ' + views[-1] if len(views) > 1 else views[0]}.")
+        if c["turn"]:
+            parts.append(f"**{c['where_face']} (Character):** {desc}, shown as a large, sharp front-facing face "
+                         "close-up.")
+            views = [_TURN_EN.get(r["view"], "another view") for _p, r, _b in c["turn"]]
+            parts.append(f"**{c['where_turn']} (Character):** turnaround of the same person (same face, hair and "
+                         f"clothing): {', '.join(views)}.")
+        else:
+            parts.append(f"**{c['where_face']} (Character):** {desc}, shown as a front-facing face close-up.")
+    if setting:
+        parts.append(f"**Bottom Row (Setting):** {SETTING_EN}.")
     return " ".join(parts) + " Plain black background, no text."
 
 
-def ingredients_prompt(metas: list[dict], generated: str) -> str:
+def ingredients_prompt(metas: list[dict], generated: str, setting: bool = False, width: int = 768,
+                       height: int = 448) -> str:
     """Formato de dos partes con el que se entrenó la IC-LoRA (ficha de Lightricks, «How It Works»):
     ``Reference sheet: <paneles>`` y ``Generated video: <lo que pasa>``."""
-    return f"Reference sheet: {sheet_description(metas)}\n\nGenerated video: {generated.strip()}"
+    return (f"Reference sheet: {sheet_description(metas, setting, width, height)}\n\n"
+            f"Generated video: {generated.strip()}")
 
 
 def plan_for(block: dict, prompt: str, duration_s: float, frames: int, fps: int, model_id: str | None,
-             final: bool = True) -> dict:
+             final: bool = True, width: int = 768, height: int = 448) -> dict:
     metas = [chars.get(c["id"]) for c in block["cast"]]
     pipeline, why = choose_pipeline(block, model_id)
     pl = scene_plan.plan(metas, block["cast"], block["dialogo"], block["interaccion"], prompt, duration_s, frames,
                          fps, block["lang"], block["voz"], relay=(pipeline == "generate"), final=final)
     pl["pipeline"], pl["pipeline_why"] = pipeline, why
     if pipeline == "ic-lora":  # 2.3: el formato de texto con el que se entrenó Ingredients
-        pl["global_prompt"] = ingredients_prompt(metas, pl["global_prompt"])
+        pl["global_prompt"] = ingredients_prompt(metas, pl["global_prompt"], uses_setting(block), width, height)
+        pl["inicio"] = block.get("inicio") or "imagen"
         pl["ic_topology"] = block.get("topologia") or DEFAULT_TOPOLOGY
     return pl
+
+
+def uses_setting(block: dict) -> bool:
+    """2.3.2 · ¿La imagen del usuario va a la hoja como escenario (en lugar de fijar el fotograma 0)?"""
+    return (block.get("inicio") or "imagen") == "referencia"
 
 
 def _segment_entrada(ent: str, k: int, n: int) -> str:
@@ -227,7 +273,8 @@ def _segment_entrada(ent: str, k: int, n: int) -> str:
     return ent
 
 
-def chain_prompts(block: dict, prompt: str, pl: dict, n: int, fps: int, model_id: str | None) -> list[str]:
+def chain_prompts(block: dict, prompt: str, pl: dict, n: int, fps: int, model_id: str | None,
+                  width: int = 768, height: int = 448) -> list[str]:
     """2.3.1 · Texto de cada tramo de un vídeo largo con la hoja (``ascv2/longvideo.py``).
 
     La descripción se reparte por frases (``longvideo.split_text``); cada frase de diálogo va al tramo en el
@@ -247,7 +294,7 @@ def chain_prompts(block: dict, prompt: str, pl: dict, n: int, fps: int, model_id
                "dialogo": [ln for ln in block.get("dialogo") or []
                            if seg_of.get((ln.get("id"), " ".join((ln.get("texto") or "").split())), 0) == k]}
         seg = plan_for(sub, texts[k], longvideo.SEG_FRAMES / fps, longvideo.SEG_FRAMES, fps, model_id,
-                       final=(k == n - 1))
+                       final=(k == n - 1), width=width, height=height)
         out.append(seg["global_prompt"])
     return out
 
@@ -504,7 +551,9 @@ def prepare(job: Path, block: dict, *, prompt: str, st: dict, prepared: Path, en
         emit({"phase": "plan", "log": f"Más de 5 s con la hoja de referencia: se hará en {len_chain} tramos de 5 s, "
                                       f"cada uno con la hoja (identidad), y se unirán ({new / fps:.1f} s)."})
         frames = new
-    pl = plan_for(block, prompt, frames / fps, frames, fps, model_id)
+    if end_prepared is not None:
+        block = {**block, "inicio": "imagen"}  # con fotograma final, los dos son anclas
+    pl = plan_for(block, prompt, frames / fps, frames, fps, model_id, width=st["width"], height=st["height"])
     extra: dict = {"pipeline": pl["pipeline"]}
     if pl["pipeline"] == "generate":
         extra["segments"] = [[s["text"], s["len_latent"]] for s in pl["segments"]]
@@ -528,7 +577,22 @@ def prepare(job: Path, block: dict, *, prompt: str, st: dict, prepared: Path, en
                                    "speech_s": dia["duration_s"]}
     if pl["pipeline"] == "ic-lora":
         metas = [chars.get(c["id"]) for c in block["cast"]]
-        sheet = chars.build_sheet(metas, job / "hoja_personajes.png", st["width"], st["height"])
+        setting = None
+        if uses_setting(block):  # 2.3.2: la imagen del usuario es el panel del escenario
+            setting = Path((sources or {}).get("inicio") or prepared)
+        sheet = chars.build_sheet(metas, job / "hoja_personajes.png", st["width"], st["height"], setting=setting)
+        if any(p.get("panel") == "face" and not p.get("crop") for p in sheet["panels"]):
+            emit({"phase": "plan", "log": "Consejo: analiza las caras del avatar (pestaña Avatares, «Analizar caras») "
+                                          "para que la hoja lleve la cara recortada en grande."})
+        extra["ic_strength"] = float(block.get("fuerza") or DEFAULT_LORA_STRENGTH)
+        extra["start_anchor"] = not uses_setting(block)
+        extra["cast_ids"] = [c["id"] for c in block["cast"]]
+        from ascv2 import faceid
+
+        extra["face_guard"] = bool(block.get("vigilar")) and faceid.available()
+        if block.get("vigilar") and not faceid.available():
+            emit({"phase": "plan", "log": "Aviso: «Vigilar la cara» necesita «Identidad facial (YuNet + SFace)» "
+                                          "(Gestor de modelos, 39 MB); se genera sin vigilancia."})
         extra["sheet"] = str(job / sheet["file"])
         extra["ic_lora"] = str(manifest.model_path(INGREDIENTS_ID) / manifest.model(INGREDIENTS_ID)["file"]) \
             if engine_name != "demo" else "demo"
@@ -536,10 +600,14 @@ def prepare(job: Path, block: dict, *, prompt: str, st: dict, prepared: Path, en
         extra["ic_sampler"] = block.get("muestreador") or "cfgpp"
         extra["leak_retry"] = bool(block.get("reintentar", True))
         if frames > INGREDIENTS_MIN_FRAMES:  # 2.3.1: vídeo largo → tramos de 5 s con la hoja en cada uno
-            extra["chain_prompts"] = chain_prompts(block, prompt, pl, len_chain, fps, model_id)
+            extra["chain_prompts"] = chain_prompts(block, prompt, pl, len_chain, fps, model_id, st["width"],
+                                                   st["height"])
             trace["chain_plan"] = {"segments": len_chain, "frames": frames, "prompts": extra["chain_prompts"]}
         trace["sheet"] = sheet
         trace["ic_topology"] = extra["ic_topology"]
+        trace["inicio"] = "referencia" if uses_setting(block) else "imagen"
+        trace["ic_strength"] = extra["ic_strength"]
+        trace["face_guard"] = extra["face_guard"]
     for w in pl["warnings"]:
         emit({"phase": "plan", "log": "Aviso: " + w})
     trace["plan"] = pl

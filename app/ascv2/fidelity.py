@@ -20,6 +20,13 @@ Por qué salen caras deformadas o una persona distinta (y qué ataca cada recome
    → ``--single-stage`` (flujo oficial de Lightricks) o ``--stage-2-ic-lora`` (como upstream).
 4. **Fuera de la distribución de entrenamiento.** Ingredients se entrenó a 768×448, 121 fotogramas,
    24 fps, con el texto en dos partes «Reference sheet / Generated video» (ficha del modelo).
+6. **(2.3.2) Primer fotograma fijado.** Ingredients se entrenó sin condicionar el primer fotograma
+   («first_frame_conditioning_p 0.0», ficha) y su flujo oficial no ancla ninguna imagen. Fijar la foto en
+   el fotograma 0 mezcla dos referencias que pueden no coincidir (la cara de la foto y la de la hoja).
+   → «Inicio desde la hoja»: la foto entra en la hoja como escenario. Fuerza de la IC-LoRA 1,3 (flujo
+   oficial). Cara recortada en grande y giro completo en la hoja (ficha: «Bigger panels carry over
+   better»; contra la deriva, «a clean, front-facing close-up and full turnaround»). Vigilancia de la cara
+   con SFace (umbral 0,363 de OpenCV) y relevo entre tramos en el fotograma más parecido.
 5. **Ropa o persona distinta entre fotogramas.** Cada fotograma compuesto por separado puede vestir
    distinto. → «Vestuario fijo» y referencias completas (frontal, cuerpo, tres cuartos).
 """
@@ -57,6 +64,23 @@ SOURCES = {
                         "VBench)", "url": "https://arxiv.org/abs/2304.07193"},
     "flux2": {"label": "Black Forest Labs, FLUX.2 [klein] (edición con varias imágenes de referencia)",
               "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B"},
+    "ingredients_train": {"label": "Lightricks, ficha de Ingredients, «Training»: first_frame_conditioning_p 0.0 (se "
+                                   "entrenó sin fijar el primer fotograma); «Control Signal Requirements»: un panel "
+                                   "por elemento, cada personaje como primer plano de la cara + giro (turnaround), "
+                                   "un panel limpio del escenario",
+                          "url": "https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients"},
+    "comfy_strength": {"label": "Lightricks, LTX-2.5_ICLoRA_Ingredients_Single_Stage_Distilled.json: "
+                                "LTXICLoRALoaderModelOnly con strength_model 1.3; la hoja como guía en todos los "
+                                "fotogramas y «bypass» activado (no es el primer fotograma)",
+                       "url": "https://github.com/Lightricks/ComfyUI-LTXVideo/tree/master/example_workflows/2.5"},
+    "sface": {"label": "Zhong et al. (2021), SFace: Sigmoid-Constrained Hypersphere Loss for Robust Face Recognition, "
+                       "IEEE TIP 30:2587–2598; umbral de misma persona 0,363 (coseno) de OpenCV FaceRecognizerSF",
+              "url": "https://huggingface.co/opencv/face_recognition_sface"},
+    "yunet": {"label": "Wu, Peng y Yu (2023), YuNet: A tiny millisecond-level face detector, Machine Intelligence "
+                       "Research 20(5):656–665", "url": "https://huggingface.co/opencv/face_detection_yunet"},
+    "streamingt2v": {"label": "Henschel et al. (2024), StreamingT2V, arXiv:2403.14773 (al encadenar trozos, condicionar "
+                              "solo en los últimos fotogramas acumula deriva de apariencia; un ancla fija la evita)",
+                     "url": "https://arxiv.org/abs/2403.14773"},
 }
 
 LATENT_PX = 32  # píxeles por celda latente (VAE de LTX)
@@ -101,7 +125,9 @@ def recommend(*, workflow: str, engine: str, model_id: str | None, st: dict, blo
         "ingredients": manifest.is_installed("ltx25-ingredients"),
         "flux": manifest.is_installed("flux2-klein-4b"),
         "dino": manifest.is_installed("eval-dinov2"),
+        "faceid": manifest.is_installed("face-yunet") and manifest.is_installed("face-sface"),
     }
+    inst.setdefault("faceid", False)
     block = block or {}
     cast_ids = [c["id"] for c in block.get("cast") or []]
     voz = block.get("voz") or "ninguna"
@@ -171,8 +197,9 @@ def recommend(*, workflow: str, engine: str, model_id: str | None, st: dict, blo
                            "Ingredients se entrenó con clips de 121 fotogramas (5 s) y su ficha avisa de que los clips "
                            "mucho más largos quedan fuera de lo entrenado. Por eso, de 5 a 20 s ASCV2 genera tramos de "
                            "5 s encadenados: cada uno con la hoja completa, empezando en el último fotograma del "
-                           "anterior y con un fotograma de contexto para que el movimiento siga. Tarda unas n veces "
-                           "lo de un tramo y en las uniones puede notarse un leve cambio de luz o color.",
+                           "anterior y con un fotograma de contexto para que el movimiento siga. Con «Vigilar la cara», el "
+                           "relevo se hace en el fotograma con la cara más parecida de los últimos 9. Tarda unas n "
+                           "veces lo de un tramo y en las uniones puede notarse un leve cambio de luz o color.",
                            "ok" if frames == 121 else "warn" if chained else "todo", sources=["ingredients", "ltx2mlx"],
                            patch={} if frames >= 121 else {"sec": 121 / fps}))
         samp = block.get("muestreador") or "cfgpp"
@@ -189,6 +216,40 @@ def recommend(*, workflow: str, engine: str, model_id: str | None, st: dict, blo
                            "fotogramas seguidos, repite una vez con otra semilla y se queda el intento con menos hoja.",
                            "ok" if retry else "todo", sources=["ncc", "ingredients"],
                            patch={} if retry else {"reintentar": True}, group="personaje"))
+        if not flf:
+            ref_start = (block.get("inicio") or "imagen") == "referencia"
+            items.append(_item("inicio", "Empezar desde la hoja: tu imagen como escenario",
+                               "Ingredients se entrenó sin fijar el primer fotograma (first_frame_conditioning_p 0.0) "
+                               "y el flujo oficial de Lightricks tampoco lo fija: la hoja es la única referencia. Si se "
+                               "fija tu foto en el fotograma 0, el modelo mezcla la cara de la foto con la de la hoja y "
+                               "la persona cambia. Con esta opción tu imagen entra en la hoja como panel del escenario: "
+                               "el vídeo ocurre en ese lugar, pero el primer fotograma no es idéntico a tu foto.",
+                               "ok" if ref_start else "todo", sources=["ingredients_train", "comfy_strength"],
+                               patch={} if ref_start else {"inicio": "referencia"}, group="personaje"))
+        try:
+            fz = float(block.get("fuerza") if block.get("fuerza") is not None else 1.3)
+        except (TypeError, ValueError):
+            fz = 1.3
+        items.append(_item("fuerza", "Fuerza de la IC-LoRA 1,3 (la del flujo oficial)",
+                           "El flujo oficial de ComfyUI de Lightricks carga Ingredients a 1,3; la ficha sugiere empezar "
+                           "en 1,0 y ajustar. Más fuerza pega más la cara, el pelo y la ropa a la hoja; si aparece la "
+                           "hoja dentro del vídeo o la imagen se satura, baja a 1,1–1,2.",
+                           "ok" if abs(fz - 1.3) < 0.051 else "todo", sources=["comfy_strength", "ingredients"],
+                           patch={} if abs(fz - 1.3) < 0.051 else {"fuerza": 1.3}, group="personaje"))
+        if inst["faceid"]:
+            vg = bool(block.get("vigilar"))
+            items.append(_item("vigilar", "Vigilar la cara en cada tramo",
+                               "Mide con SFace el parecido de la cara con las fotos del avatar (misma persona si el "
+                               "coseno ≥ 0,363, umbral de OpenCV). Si un tramo se aleja, se repite con otra semilla y "
+                               "se queda el más parecido; entre tramos, el relevo se hace en el fotograma con la cara "
+                               "más parecida de los últimos 9, para que la deriva no pase al tramo siguiente.",
+                               "ok" if vg else "todo", sources=["sface", "yunet", "streamingt2v"],
+                               patch={} if vg else {"vigilar": True}, group="personaje"))
+        else:
+            items.append(_item("vigilar", "Vigilar la cara en cada tramo", "Descarga «Identidad facial (YuNet + SFace)» "
+                               "(39 MB) para medir la cara, repetir los tramos que se alejan del personaje y preparar "
+                               "la cara en grande para la hoja.", "unavailable", sources=["sface", "yunet"],
+                               action="faceid", group="personaje"))
     else:
         items.append(_item("tamano", "Resolución Alta (Final, 704×448)",
                            "Más píxeles por cara: el VAE de LTX convierte cada 32×32 píxeles en una celda y el modo "
@@ -239,6 +300,11 @@ def recommend(*, workflow: str, engine: str, model_id: str | None, st: dict, blo
             items.append(_item("componer", "Colocar a los personajes con FLUX.2", "Descarga FLUX.2 [klein] 4B "
                                "(Gestor de modelos, 16 GB) para componerlos en los fotogramas.", "unavailable",
                                sources=["flux2"], action="flux", group="imagen"))
+    elif uses_sheet and (block.get("inicio") or "imagen") == "referencia":
+        items.append(_item("componer", "No hace falta añadir el personaje a la imagen",
+                           "Con «Empezar desde la hoja» el personaje sale de la hoja y tu imagen es el escenario. "
+                           "Mejor una imagen del lugar sin personas.", "ok", sources=["ingredients_train"],
+                           group="imagen"))
     else:
         if inst["flux"]:
             items.append(_item("componer", "Añadir el personaje a la imagen y revisar la vista previa",
@@ -259,14 +325,35 @@ def recommend(*, workflow: str, engine: str, model_id: str | None, st: dict, blo
             continue
         adv = chars.advise(meta)
         views = {r["view"] for r in meta.get("refs") or []}
-        full = {"frontal", "cuerpo"} <= views and len(meta.get("refs") or []) >= 3
-        missing = [chars.VIEWS[v] for v in ("frontal", "cuerpo", "tres_cuartos") if v not in views]
-        items.append(_item(f"refs:{cid}", f"{meta['name']}: frontal, cuerpo entero y tres cuartos",
-                           "Varias vistas del mismo personaje dan más información de identidad que una sola; la "
-                           "hoja y la composición usan las tres." + (f" Faltan: {', '.join(missing)}." if missing
-                                                                    else "") + f" ({adv['summary']})",
-                           "ok" if full else "todo", sources=["dreambooth", "photomaker", "ingredients"],
-                           action=None if full else f"editar:{cid}", group="personaje"))
+        if uses_sheet:  # 2.3.2: kit de identidad para la hoja (cara + giro)
+            kit = chars.kit_status(meta)
+            missing = [chars.VIEWS[v] for v in kit["missing"]]
+            items.append(_item(f"refs:{cid}", f"{meta['name']}: kit de identidad (cara + giro completo)",
+                               "La ficha de Ingredients pide para cada personaje un primer plano de la cara y su giro "
+                               "(frente, tres cuartos, perfil, espalda) y, si la cara deriva, «a clean, front-facing "
+                               "close-up and full turnaround». «Completar kit» crea con FLUX.2 las vistas que faltan."
+                               + (f" Faltan: {', '.join(missing)}." if missing else ""),
+                               "ok" if kit["complete"] else "todo",
+                               sources=["ingredients_train", "dreambooth", "photomaker"],
+                               action=None if kit["complete"] else f"kit:{cid}", group="personaje"))
+            from ascv2 import faceid
+
+            fs = faceid.summary(meta.get("face"), meta)
+            items.append(_item(f"caras:{cid}", f"{meta['name']}: fotos verificadas y cara en grande en la hoja",
+                               fs["text"] + " (La ficha: «Bigger panels carry over better».)",
+                               "ok" if fs["level"] == "ok" else ("unavailable" if not inst["faceid"] else "todo"),
+                               sources=["sface", "yunet", "ingredients"],
+                               action=("faceid" if not inst["faceid"] else None if fs["level"] == "ok" else
+                                       f"caras:{cid}"), group="personaje"))
+        else:
+            full = {"frontal", "cuerpo"} <= views and len(meta.get("refs") or []) >= 3
+            missing = [chars.VIEWS[v] for v in ("frontal", "cuerpo", "tres_cuartos") if v not in views]
+            items.append(_item(f"refs:{cid}", f"{meta['name']}: frontal, cuerpo entero y tres cuartos",
+                               "Varias vistas del mismo personaje dan más información de identidad que una sola; la "
+                               "hoja y la composición usan las tres." + (f" Faltan: {', '.join(missing)}." if missing
+                                                                        else "") + f" ({adv['summary']})",
+                               "ok" if full else "todo", sources=["dreambooth", "photomaker", "ingredients"],
+                               action=None if full else f"editar:{cid}", group="personaje"))
         look = (meta.get("aspecto_en") or "").strip()
         items.append(_item(f"aspecto:{cid}", f"{meta['name']}: aspecto en inglés con la ropa",
                            "El texto del modelo nombra al personaje por su aspecto. Con la ropa y sus colores escritos "
@@ -294,6 +381,9 @@ def recommend(*, workflow: str, engine: str, model_id: str | None, st: dict, blo
     best = {"engine": "ltx", "identidad": "ingredients" if sheet_possible else None,
             "topologia": "single" if sheet_possible else None,
             "muestreador": "cfgpp" if sheet_possible else None, "reintentar": True if sheet_possible else None,
+            "inicio": "referencia" if sheet_possible and not flf else None,
+            "fuerza": 1.3 if sheet_possible else None,
+            "vigilar": True if sheet_possible and inst["faceid"] else None,
             "resolution": "personaje" if sheet_possible else "final",
             "sec": round((121 if sheet_possible or flf else 97) / fps, 3),
             "mode": None if sheet_possible else ("two-stage" if inst["ltx25"] else None),

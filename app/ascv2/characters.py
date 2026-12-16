@@ -28,6 +28,8 @@ uso previsto, y revisa la calidad de cada una. Fundamento:
 Hoja de referencia (``build_sheet``): todos los personajes de la escena en una sola imagen sobre
 fondo negro, un panel grande por personaje (primer plano frontal) y paneles menores con las
 otras vistas, sin texto: es el formato que espera la IC-LoRA «Ingredients».
+2.3.2: la cara va recortada a alta resolución (``ascv2/faceid.py``) en el panel más grande, el resto
+de vistas forman su giro (turnaround) y el escenario puede ir en un panel propio, como pide la ficha.
 """
 
 from __future__ import annotations
@@ -59,6 +61,10 @@ MIN_SHORT_OK = 768    # recomendado (≈ el panel grande de la hoja a 1024 px)
 MIN_SHORT_HARD = 384  # por debajo no aporta detalle de cara
 SHARP_MIN = 100.0     # varianza del laplaciano (ver docstring)
 DUP_HAMMING = 6
+FACE_PANEL = "cara_hoja.png"  # 2.3.2: recorte de la cara para la hoja (ascv2/faceid.py)
+# 2.3.2 · Kit de identidad para vídeo. La ficha de Ingredients pide para cada personaje «a face close-up + body
+# turnaround» y, contra la deriva, «a clean, front-facing close-up and full turnaround».
+KIT_VIEWS = ["frontal", "tres_cuartos", "perfil", "cuerpo", "espalda"]
 
 VIEWS = {
     "frontal": "Primer plano frontal (cara)",
@@ -373,7 +379,13 @@ def public(meta: dict) -> dict:
     """Lo que ve la interfaz: con URLs de las imágenes y el consejo de referencias."""
     cid = meta["id"]
     refs = [{**r, "url": f"/personajes/{cid}/{r['file']}"} for r in meta.get("refs", [])]
-    return {**meta, "refs": refs, "advice": advise(meta)}
+    from ascv2 import faceid
+
+    info = meta.get("face")
+    face = {**faceid.summary(info, meta), "info": info, "kit": kit_status(meta),
+            "panel_url": (f"/personajes/{cid}/{FACE_PANEL}?v={len(meta.get('refs') or [])}"
+                          if face_panel(meta) else None)}
+    return {**meta, "refs": refs, "advice": advise(meta), "face": face}
 
 
 def list_characters(raw: bool = False) -> list[dict]:
@@ -488,8 +500,36 @@ def set_reference_view(cid: str, file: str, view: str) -> dict:
     return public(meta)
 
 
+@_locked
+def set_face_info(cid: str, info: dict) -> None:
+    """2.3.2 · Resultado del análisis de caras (``ascv2/faceid.py``) guardado en la ficha."""
+    meta = get(cid)
+    meta["face"] = info
+    _save(meta)
+
+
+def face_panel(meta: dict) -> Path | None:
+    """Recorte de la cara para el panel grande de la hoja, si sigue siendo válido (2.3.2).
+
+    Se descarta si se borró la foto de la que salió o si el análisis es de otras referencias."""
+    info = meta.get("face") or {}
+    p = char_dir(meta["id"]) / FACE_PANEL
+    files = {r["file"] for r in meta.get("refs") or []}
+    if not info.get("panel") or info.get("panel_source") not in files or set(info.get("refs") or {}) != files:
+        return None
+    return p if p.is_file() else None
+
+
+def kit_status(meta: dict) -> dict:
+    """2.3.2 · Kit de identidad para vídeo: primer plano + giro completo (ficha de Ingredients)."""
+    views = {r["view"] for r in meta.get("refs") or []}
+    missing = [v for v in KIT_VIEWS if v not in views]
+    return {"views": KIT_VIEWS, "missing": missing, "complete": not missing,
+            "labels": {v: VIEWS[v] for v in KIT_VIEWS}}
+
+
 def ref_path(cid: str, file: str) -> Path:
-    if not re.fullmatch(r"ref_[0-9a-z_]+\.png", file or ""):
+    if not re.fullmatch(r"ref_[0-9a-z_]+\.png|cara_hoja\.png", file or ""):
         raise CharacterError("Imagen no válida")
     return char_dir(cid) / file
 
@@ -586,10 +626,14 @@ def _contain(img: Image.Image, w: int, h: int) -> Image.Image:
 
 
 SHEET_ORDER = {"cuerpo": 0, "tres_cuartos": 1, "perfil": 2, "expresion": 3, "espalda": 4, "frontal": 5}
+# 2.3.2 · Orden del giro (turnaround) en la hoja: cuerpo entero de frente, tres cuartos, perfil, espalda.
+TURN_ORDER = {"cuerpo": 0, "tres_cuartos": 1, "perfil": 2, "espalda": 3, "expresion": 4, "frontal": 5}
+SETTING_FRAC = 0.34  # alto del panel del escenario (fila inferior) cuando lo hay
+SETTING_MAX_ASPECT = 2.4  # el escenario se recorta como mucho a 2,4:1 (se pierde poco techo y suelo)
 
 
 def sheet_refs(meta: dict) -> list[dict]:
-    """Referencias de la columna de un personaje en la hoja: [principal, hasta 2 vistas más]."""
+    """Referencias de la columna de un personaje en la hoja: [principal, hasta 2 vistas más] (2.2–2.3.1)."""
     top = best_ref(meta)
     if top is None:
         return []
@@ -597,37 +641,172 @@ def sheet_refs(meta: dict) -> list[dict]:
     return [top, *sorted(others, key=lambda r: SHEET_ORDER.get(r["view"], 9))[:2]]
 
 
-def build_sheet(cast: list[dict], out: Path, width: int, height: int, margin: int = 12) -> dict:
-    """Hoja con todos los personajes sobre negro, sin texto (formato de «Ingredients»).
+def face_source(meta: dict) -> tuple[Path, dict] | None:
+    """Imagen del panel de la cara: el recorte de ``faceid`` (cara a alta resolución) o el primer plano."""
+    top = best_ref(meta)
+    if top is None:
+        return None
+    crop = face_panel(meta)
+    if crop is not None:
+        src = (meta.get("face") or {}).get("panel_source")
+        ref = next((r for r in meta["refs"] if r["file"] == src), top)
+        return crop, {**ref, "crop": True}
+    return char_dir(meta["id"]) / top["file"], top
 
-    Una columna por personaje: arriba el primer plano frontal (60 % del alto) y debajo hasta dos
-    vistas más (cuerpo entero primero, luego tres cuartos / perfil).
-    """
+
+def turnaround_refs(meta: dict, face_ref: dict | None, k: int = 4) -> list[dict]:
+    """Vistas del giro: todas menos la del panel de la cara, en el orden de un turnaround."""
+    others = [r for r in meta.get("refs", []) if not face_ref or r["file"] != face_ref["file"]]
+    # una por vista (la más grande y nítida), en orden de giro
+    best: dict[str, dict] = {}
+    for r in others:
+        cur = best.get(r["view"])
+        if cur is None or (min(r["width"], r["height"]), r.get("sharpness", 0)) > \
+                (min(cur["width"], cur["height"]), cur.get("sharpness", 0)):
+            best[r["view"]] = r
+    return sorted(best.values(), key=lambda r: TURN_ORDER.get(r["view"], 9))[:k]
+
+
+def _pack(aspects: list[float], x: int, y: int, w: int, h: int, gap: int) -> list[tuple[int, int, int, int]]:
+    """Coloca imágenes de proporción ``aspects`` en filas de igual alto dentro de la caja, con la mayor
+    superficie total posible (se prueba 1, 2 y 3 filas)."""
+    n = len(aspects)
+    if not n:
+        return []
+    best = None
+    for rows in range(1, min(3, n) + 1):
+        # filas contiguas con una suma de proporciones parecida
+        tot = sum(aspects)
+        groups, cur, acc = [], [], 0.0
+        for i, a in enumerate(aspects):
+            cur.append(i)
+            acc += a
+            left_rows = rows - len(groups) - 1
+            if left_rows > 0 and acc >= tot * (len(groups) + 1) / rows - 1e-9 and n - i - 1 >= left_rows:
+                groups.append(cur)
+                cur = []
+        if cur:
+            groups.append(cur)
+        if len(groups) != rows:
+            continue
+        rh = min((h - gap * (rows + 1)) / rows,
+                 *[(w - gap * (len(g) + 1)) / sum(aspects[i] for i in g) for g in groups])
+        if rh <= 0:
+            continue
+        area = sum(aspects[i] * rh * rh for i in range(n))
+        if best is None or area > best[0]:
+            best = (area, groups, rh)
+    if best is None:
+        return [(x, y, 1, 1)] * n
+    _, groups, rh = best
+    out: list = [None] * n
+    used_h = len(groups) * rh + gap * (len(groups) - 1)
+    yy = y + (h - used_h) / 2
+    for g in groups:
+        row_w = sum(aspects[i] * rh for i in g) + gap * (len(g) - 1)
+        xx = x + (w - row_w) / 2
+        for i in g:
+            iw = aspects[i] * rh
+            out[i] = (int(round(xx)), int(round(yy)), max(1, int(round(iw))), max(1, int(round(rh))))
+            xx += iw + gap
+        yy += rh + gap
+    return out
+
+
+def _aspect(path: Path) -> float:
+    with Image.open(path) as im:
+        return im.width / max(1, im.height)
+
+
+def sheet_layout(cast: list[dict], width: int, height: int, setting: bool = False, margin: int = 8) -> dict:
+    """2.3.2 · Disposición de la hoja según la ficha de Ingredients: por personaje, un primer plano grande de
+    la cara y su giro (turnaround); opcionalmente, un panel del escenario en la fila inferior.
+
+    Devuelve las cajas de cada panel y su posición en palabras (para describir la hoja en el texto)."""
     if not cast:
         raise CharacterError("No hay personajes para la hoja de referencia")
-    sheet = Image.new("RGB", (width, height), (0, 0, 0))
-    col_w = width // len(cast)
-    used = []
+    n = len(cast)
+    ch_h = int(round(height * (1 - SETTING_FRAC))) if setting else height
+    chars_out = []
+    col_names = {1: [""], 2: ["Left", "Right"], 3: ["Left", "Middle", "Right"]}.get(n) or [f"Column {i + 1}"
+                                                                                         for i in range(n)]
     for ci, meta in enumerate(cast):
-        x0 = ci * col_w
-        col = sheet_refs(meta)
-        if not col:
+        src = face_source(meta)
+        if src is None:
             raise CharacterError(f"«{meta['name']}» no tiene imágenes de referencia")
-        top, others = col[0], col[1:]
-        top_h = int(height * (0.6 if others else 1.0))
-        panels = [(top, x0, 0, col_w, top_h)]
-        if others:
-            pw = col_w // len(others)
-            for k, r in enumerate(others):
-                panels.append((r, x0 + k * pw, top_h, pw, height - top_h))
-        for r, x, y, w, h in panels:
-            with Image.open(char_dir(meta["id"]) / r["file"]) as im:
-                fit = _contain(im.convert("RGB"), w - 2 * margin, h - 2 * margin)
-            sheet.paste(fit, (x + (w - fit.width) // 2, y + (h - fit.height) // 2))
-            used.append({"character": meta["name"], "file": r["file"], "view": r["view"]})
+        face_path, face_ref = src
+        turn = turnaround_refs(meta, face_ref, 4 if n == 1 else 3)
+        # cabezas (≈1:1) antes que cuerpos enteros (≈9:16): filas más regulares y paneles más grandes
+        turn = sorted(turn, key=lambda r: -_aspect(char_dir(meta["id"]) / r["file"]))
+        turn_paths = [char_dir(meta["id"]) / r["file"] for r in turn]
+        fa = _aspect(face_path)
+        if n == 1:
+            row = "Top Row " if setting else ""
+            fw = min(int(width * 0.46), int((ch_h - 2 * margin) * fa) + 2 * margin) if turn else width
+            face_box = _pack([fa], 0, 0, fw, ch_h, margin)[0]
+            turn_boxes = _pack([_aspect(p) for p in turn_paths], fw, 0, width - fw, ch_h, margin)
+            where_face = f"{row}Left" if turn else (row.strip() or "Center")
+            where_turn = f"{row}Right"
+        else:
+            cw = width // n
+            x0 = ci * cw
+            top_h = int(ch_h * (0.58 if turn else 1.0))
+            face_box = _pack([fa], x0, 0, cw, top_h, margin)[0]
+            turn_boxes = _pack([_aspect(p) for p in turn_paths], x0, top_h, cw, ch_h - top_h, margin)
+            col = col_names[ci]
+            where_face = f"{col} Column Top" if turn else f"{col} Column"
+            where_turn = f"{col} Column Bottom"
+        chars_out.append({"meta": meta, "face": (face_path, face_ref, face_box), "where_face": where_face,
+                          "turn": list(zip(turn_paths, turn, turn_boxes)), "where_turn": where_turn})
+    set_box = None
+    if setting:
+        set_box = (0, ch_h, width, height - ch_h)
+    return {"chars": chars_out, "setting": set_box, "width": width, "height": height, "margin": margin}
+
+
+def build_sheet(cast: list[dict], out: Path, width: int, height: int, margin: int = 8,
+                setting: Path | None = None) -> dict:
+    """Hoja con todos los personajes sobre negro, sin texto (formato de «Ingredients»).
+
+    2.3.2: por personaje, la cara en grande (recorte de ``faceid`` si se analizaron sus fotos) y su giro
+    (cuerpo entero, tres cuartos, perfil, espalda); con ``setting``, el escenario en la fila inferior.
+    """
+    lay = sheet_layout(cast, width, height, setting is not None, margin)
+    sheet = Image.new("RGB", (width, height), (0, 0, 0))
+    used = []
+
+    def paste(path: Path, box, max_aspect: float | None = None) -> None:
+        x, y, w, h = box
+        with Image.open(path) as im:
+            im = im.convert("RGB")
+            if max_aspect:  # escenario: recorte central más panorámico para ocupar la franja (≤ max_aspect)
+                target = min(w / max(1, h), max_aspect)
+                if im.width / im.height < target:
+                    ch = int(round(im.width / target))
+                    top = (im.height - ch) // 2
+                    im = im.crop((0, top, im.width, top + ch))
+            fit = _contain(im, w, h)
+        sheet.paste(fit, (x + (w - fit.width) // 2, y + (h - fit.height) // 2))
+
+    for c in lay["chars"]:
+        fpath, fref, fbox = c["face"]
+        paste(fpath, fbox)
+        used.append({"character": c["meta"]["name"], "file": fref["file"], "view": fref["view"],
+                     "panel": "face", "crop": bool(fref.get("crop")), "where": c["where_face"],
+                     "box": list(fbox)})
+        for p, r, b in c["turn"]:
+            paste(p, b)
+            used.append({"character": c["meta"]["name"], "file": r["file"], "view": r["view"], "panel": "turn",
+                         "where": c["where_turn"], "box": list(b)})
+    if setting is not None:
+        x, y, w, h = lay["setting"]
+        paste(Path(setting), (x + margin, y + margin, w - 2 * margin, h - 2 * margin), SETTING_MAX_ASPECT)
+        used.append({"character": None, "file": Path(setting).name, "view": "setting", "panel": "setting",
+                     "where": "Bottom Row", "box": list(lay["setting"])})
     out.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out, "PNG")
-    return {"file": out.name, "width": width, "height": height, "panels": used}
+    return {"file": out.name, "width": width, "height": height, "panels": used, "layout": "v2",
+            "setting": setting is not None}
 
 
 def catalog() -> dict:

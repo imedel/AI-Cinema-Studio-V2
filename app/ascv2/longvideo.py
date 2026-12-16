@@ -163,10 +163,12 @@ def extract_frame(video: Path, index: int, dst: Path) -> Path:
 
 
 def concat_command(segments: list[Path], out: Path, fps: float, with_audio: bool,
-                   durations: list[float] | None = None) -> list[str]:
+                   durations: list[float] | None = None, ends: list[int | None] | None = None) -> list[str]:
     """ffmpeg: une los tramos quitando el fotograma 0 (repetido) de cada tramo a partir del segundo.
 
     El audio de cada tramo se recorta igual (1/fps) y se funde 10 ms en cada unión para que no chasquee.
+    2.3.2: ``ends[i]`` = último fotograma que se conserva del tramo i (el de relevo, elegido por parecido de la
+    cara entre los últimos); el tramo siguiente empieza exactamente en ese fotograma.
     """
     from ascv2 import export
 
@@ -178,14 +180,18 @@ def concat_command(segments: list[Path], out: Path, fps: float, with_audio: bool
     n = len(segments)
     for i in range(n):
         cut = 0 if i == 0 else 1
-        parts.append(f"[{i}:v]trim=start_frame={cut},setpts=PTS-STARTPTS[v{i}]")
+        end = ends[i] if ends and i < len(ends) else None
+        vend = f":end_frame={int(end) + 1}" if end is not None else ""
+        parts.append(f"[{i}:v]trim=start_frame={cut}{vend},setpts=PTS-STARTPTS[v{i}]")
         labels.append(f"[v{i}]")
         if with_audio:
-            a = f"[{i}:a]atrim=start={cut / fps:.6f},asetpts=PTS-STARTPTS"
+            aend = f":end={(int(end) + 1) / fps:.6f}" if end is not None else ""
+            a = f"[{i}:a]atrim=start={cut / fps:.6f}{aend},asetpts=PTS-STARTPTS"
             if i > 0:
                 a += ",afade=t=in:d=0.01"
-            if i < n - 1 and durations:
-                a += f",afade=t=out:st={max(0.0, durations[i] - cut / fps - 0.01):.4f}:d=0.01"
+            dur = (int(end) + 1) / fps if end is not None else (durations[i] if durations else None)
+            if i < n - 1 and dur:
+                a += f",afade=t=out:st={max(0.0, dur - cut / fps - 0.01):.4f}:d=0.01"
             parts.append(a + f"[a{i}]")
             labels.append(f"[a{i}]")
     parts.append("".join(labels) + f"concat=n={n}:v=1:a={1 if with_audio else 0}[v]" + ("[a]" if with_audio else ""))
@@ -197,10 +203,10 @@ def concat_command(segments: list[Path], out: Path, fps: float, with_audio: bool
     return cmd
 
 
-def concat(segments: list[Path], out: Path, fps: float) -> dict:
+def concat(segments: list[Path], out: Path, fps: float, ends: list[int | None] | None = None) -> dict:
     infos = [monitor.video_info(s) for s in segments]
     with_audio = all(i.get("has_audio") for i in infos)
-    cmd = concat_command(segments, out, fps, with_audio, [i.get("duration_s") or 0.0 for i in infos])
+    cmd = concat_command(segments, out, fps, with_audio, [i.get("duration_s") or 0.0 for i in infos], ends)
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0 or not out.exists():
         raise RuntimeError(f"No se pudieron unir los tramos: {(r.stderr or '')[-300:]}")

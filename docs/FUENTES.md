@@ -176,3 +176,28 @@
     con los pesos I2V-A14B de alto y bajo ruido (https://docs.comfy.org/tutorials/video/wan/wan2_2). mlx-video
     (commit `87db56a5`), `mlx_video/models/wan_2/generate.py`: vía I2V-A14B por concatenación de canales
     (máscara de 4 canales + 16 latentes de la VAE de Wan2.1).
+
+## Versión 2.3.2: identidad del personaje en Animar imagen
+
+51. Lightricks, ficha de *LTX-2.5-22b-IC-LoRA-Ingredients*
+    (https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients), apartado *Training*: 768×448,
+    121 fotogramas, 24 fps, rango 128, `reference_downscale_factor 1` y **`first_frame_conditioning_p 0.0`**
+    (sin condicionar el primer fotograma). *Tips*: la hoja con «each character as a face close-up + body
+    turnaround … one clean location panel … black background, no text»; «bigger panels carry over better»;
+    ante la deriva de identidad, «a clean, front-facing close-up and full turnaround».
+52. Lightricks, `LTX-2.5_ICLoRA_Ingredients_Single_Stage_Distilled.json` (ComfyUI-LTXVideo):
+    `LTXICLoRALoaderModelOnly` con **`strength_model 1.3`**; hoja redimensionada al lado corto de 544;
+    `LTXAddVideoICLoRAGuide` con *bypass* activado (la hoja no es el primer fotograma) y sin imagen de inicio.
+    README de ComfyUI-LTXVideo: «Describe each element in the prompt by its place on the sheet».
+53. Zhong, Y., Deng, W., Hu, J., Zhao, D., Li, X. y Wen, D. (2021). *SFace: Sigmoid-Constrained Hypersphere
+    Loss for Robust Face Recognition*. IEEE Transactions on Image Processing 30:2587–2598
+    (https://doi.org/10.1109/TIP.2021.3056222). Modelo ONNX de OpenCV Zoo
+    (https://huggingface.co/opencv/face_recognition_sface, Apache 2.0); umbral de coseno **0,363** para
+    «misma persona» (tutorial de `FaceRecognizerSF` de OpenCV y `opencv_zoo/models/face_recognition_sface`).
+54. Wu, W., Peng, H. y Yu, S. (2023). *YuNet: A Tiny Millisecond-level Face Detector*. Machine Intelligence
+    Research 20(5):656–665 (https://doi.org/10.1007/s11633-023-1423-y). Modelo ONNX de OpenCV Zoo
+    (https://huggingface.co/opencv/face_detection_yunet, MIT); `cv2.FaceDetectorYN`.
+55. Henschel, R. et al. (2024). *StreamingT2V: Consistent, Dynamic, and Extendable Long Video Generation
+    from Text*. arXiv:2403.14773 (https://arxiv.org/abs/2403.14773): al alargar un vídeo condicionando cada
+    trozo solo con los últimos fotogramas se acumulan cambios de aspecto; un ancla de apariencia lo evita.
+    Base del relevo por la cara más parecida (la hoja completa en cada tramo hace de ancla).

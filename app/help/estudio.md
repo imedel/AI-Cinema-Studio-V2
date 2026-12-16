@@ -29,6 +29,13 @@ Pon **uno de tus avatares** dentro de la foto y que sea **él** durante todo el 
 
    ![Refinado con la hoja y colocar en la imagen](img/estudio-personaje-opciones.webp)
 
+**2.3.2 · Cómo empieza el vídeo.** Con la hoja de referencia aparece la opción **Cómo empieza el vídeo**:
+
+- **Desde la hoja (★):** tu imagen es el **escenario**. Va a la hoja como panel del lugar y el vídeo nace del personaje de la hoja en ese sitio. Así se entrenó *Ingredients* y es lo que mantiene la misma cara de principio a fin. En este modo **no hace falta** «Añadir a la imagen»: mejor una imagen del lugar **sin personas**.
+- **Exactamente tu imagen:** el fotograma 0 es tu imagen (por ejemplo, la compuesta con la vista previa). La cara puede parecerse menos.
+
+Junto a ella están **Fuerza de la hoja** (★ 1,3) y **Vigilar la cara** (★, necesita *Identidad facial*). Con *Vigilar la cara*, ASCV2 mide si el personaje sigue siendo él y, si no, repite con otra semilla. La ficha del resultado muestra la curva de parecido. Antes, completa el kit y analiza las caras del avatar en [Avatares](#/ayuda/avatares).
+
 Con personaje, el texto del bloque 2 es opcional: describe el ambiente o la cámara. ASCV2 añade la descripción del personaje por su aspecto (el modelo no sabe quién es «Ana», pero sí cómo es). Si no quieres vista previa, marca **O colocarlo automáticamente al generar**. Los personajes necesitan el motor **LTX**.
 
 ## 2 · ¿Qué debe pasar? (texto)

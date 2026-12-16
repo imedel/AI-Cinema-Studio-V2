@@ -247,6 +247,35 @@ H.264 libx264 CRF 18 → `h264_videotoolbox`; HEVC libx265 CRF 20 `hvc1` → `he
 - **Interfaz**: `engineKey` usa `ss.flfEngine` en Fotograma a fotograma; opciones `muestreador` y
   `reintentar` en el bloque de personajes; `sheetCheckHtml` en el resultado.
 
+### 3.10 Identidad en Animar imagen (2.3.2)
+
+- **Inicio** (`cast_pipeline.STARTS`): `validate(block, workflow)` añade `inicio` (`imagen` por defecto;
+  `flf` lo fuerza a `imagen`), `fuerza` (0,8–1,6; `DEFAULT_LORA_STRENGTH = 1.3`) y `vigilar`. Con
+  `referencia`, `prepare` construye la hoja con `setting = imagen del usuario` y pone
+  `extra["start_anchor"] = False`: `LTXEngine._anchors` omite `--image <inicio> 0 1`. Las guías de contexto
+  (`context_frames`) y el fotograma final se mantienen. `extra["ic_strength"]` → `--lora RUTA 1.3`.
+- **Hoja v2** (`characters.sheet_layout`): `face_source` (recorte `cara_hoja.png` si `face_panel` sigue
+  siendo válido: misma lista de referencias y foto de origen presente), `turnaround_refs` (una por vista, en
+  orden de giro) y `_pack` (filas justificadas, 1–3 filas, máxima superficie). Un personaje: cara a la
+  izquierda (≤ 46 % del ancho) y giro a la derecha; varios: columnas con la cara arriba (58 %) y el giro
+  debajo. Escenario: fila inferior del 34 %, recorte central ≤ 2,4:1. `cast_pipeline.sheet_description`
+  nombra cada panel con su posición.
+- **Identidad facial** (`engine_scripts/face_id.py`, entorno `eval`, OpenCV ≥ 4.10): `FaceDetectorYN`
+  (YuNet 2023mar) a varias escalas y `FaceRecognizerSF` (SFace 2021dec: `alignCrop` + `feature`, coseno).
+  Operaciones `images`, `crop` y `video` (2 muestras/s, máx. 60, más los `tail` últimos fotogramas), JSON
+  por stdin. `ascv2/faceid.py`: `analyze_character` (guarda `meta["face"]`), `summary`, `pick_candidate`,
+  `video_identity` + `verdict`, `score` (peor mediana) y `handoff_index`.
+- **Guardia** (`runner._guard`): hoja visible (2.3.1) e identidad (`_identity_bad`: mediana < 0,363). Si
+  falla algo, un reintento con `seed + 7919`; se conserva el intento con menor
+  `(fotogramas de hoja, −score)`. Traza `characters.sheet_check.reason` y `characters.identity`.
+- **Relevo** (`_run_ic_chain`): `id_tail = 9` en los tramos no finales; `faceid.handoff_index` →
+  `end_i`; `longvideo.concat(…, ends)` recorta con `trim=…:end_frame=end_i+1` y `atrim=…:end=`. El tramo
+  siguiente usa ese fotograma como inicio (ancla) y `end_i − 8` como contexto.
+- **Kit** (`imagegen.complete_kit`, `complete_views(candidates=2)`): dos semillas por vista
+  (`seed + i + 1000·j`), elección por `faceid.pick_candidate`; espalda sin verificar.
+- **Interfaz**: controles `data-inicio`, `#castforce`, `#castwatch` en el bloque de personajes;
+  `faceKitHtml`/`refFaceBadge` en la ficha del avatar; `identityHtml` (curva SVG) en el resultado.
+
 ## 4. Trazabilidad (`video.json`)
 
 `ascv2_version`, `workflow` (`i2v` o `flf`), motor y preset; `model` (id, repo, **commit de los pesos**, cuantización); software

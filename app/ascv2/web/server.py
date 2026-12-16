@@ -132,8 +132,11 @@ def status():
 def _characters_models() -> dict:
     from ascv2 import cast_pipeline, imagegen
 
+    from ascv2 import faceid
+
     return {"flux": imagegen.available(), "ingredients": manifest.is_installed(cast_pipeline.INGREDIENTS_ID),
-            "dino": manifest.is_installed("eval-dinov2"), "ltx25": manifest.is_installed("ltx25-q8")}
+            "dino": manifest.is_installed("eval-dinov2"), "ltx25": manifest.is_installed("ltx25-q8"),
+            "faceid": faceid.available()}
 
 
 def _voices_models() -> dict:
@@ -527,7 +530,7 @@ def _params_from_body(b: dict, require_prompt: bool = True) -> GenParams:
     img = _upload_path(b.get("upload"))
     if img is None:
         raise HTTPException(400, "Elige una imagen" if b.get("workflow") != "flf" else "Elige el fotograma inicial")
-    characters = _characters_from_body(b.get("characters"))  # 2.3: también en el Estudio
+    characters = _characters_from_body(b.get("characters"), b.get("workflow") or "i2v")  # 2.3: también en el Estudio
     if require_prompt and not (b.get("prompt") or "").strip() and not characters:
         raise HTTPException(400, "Escribe qué quieres que pase en el vídeo")
     cfg = config.load()
@@ -584,11 +587,11 @@ def _params_from_body(b: dict, require_prompt: bool = True) -> GenParams:
                      save_to=_save_to(b.get("save_to")), characters=characters, enhance_lang=lang)
 
 
-def _characters_from_body(block) -> dict | None:
+def _characters_from_body(block, workflow: str = "i2v") -> dict | None:
     from ascv2 import cast_pipeline
 
     try:
-        return cast_pipeline.validate(block)
+        return cast_pipeline.validate(block, workflow)
     except cast_pipeline.CastError as e:
         raise HTTPException(400, str(e)) from e
 
@@ -1357,7 +1360,9 @@ def characters_list():
     return {"characters": lst, "folder": chars.folder_status(), "folder_error": err, "catalog": chars.catalog(),
             "models": _characters_models(), "entradas": scene_plan.ENTRADAS, "voice_modes": scene_plan.VOICE_MODES,
             "identity_modes": scene_plan.IDENTITY_MODES, "topologies": cast_pipeline.TOPOLOGIES,
-            "samplers": cast_pipeline.SAMPLERS}
+            "samplers": cast_pipeline.SAMPLERS, "starts": cast_pipeline.STARTS,
+            "strength": {"default": cast_pipeline.DEFAULT_LORA_STRENGTH, "min": cast_pipeline.LORA_STRENGTH_MIN,
+                         "max": cast_pipeline.LORA_STRENGTH_MAX}}
 
 
 # --- 2.2.1 · carpeta fija de avatares -----------------------------------------------------------------
@@ -1414,7 +1419,7 @@ async def characters_plan(request: Request):
 
     b = await _json_dict(request)
     try:
-        block = cast_pipeline.validate(b.get("characters"))
+        block = cast_pipeline.validate(b.get("characters"), "flf" if b.get("workflow", "flf") == "flf" else "i2v")
     except cast_pipeline.CastError as e:
         raise HTTPException(400, str(e)) from e
     if not block:
@@ -1430,7 +1435,7 @@ async def characters_plan(request: Request):
     model_id = manifest.engine_model(name, p.model_id) if name != "demo" else None
     try:
         pl = cast_pipeline.plan_for(block, b.get("prompt") or "", st["frames"] / st["fps"], st["frames"], st["fps"],
-                                    model_id)
+                                    model_id, width=st["width"], height=st["height"])
     except (cast_pipeline.CastError, chars.CharacterError) as e:
         raise HTTPException(400, str(e)) from e
     return {"plan": pl, "frames": st["frames"], "duration_s": st["duration_s"], "model": model_id}
@@ -1446,7 +1451,8 @@ def _lenient_block(raw) -> dict:
             "identidad": raw.get("identidad") or "auto", "integrar": bool(raw.get("integrar")),
             "comprobar": bool(raw.get("comprobar")), "topologia": raw.get("topologia") or "single",
             "vestuario": bool(raw.get("vestuario", True)), "muestreador": raw.get("muestreador") or "cfgpp",
-            "reintentar": bool(raw.get("reintentar", True))}
+            "reintentar": bool(raw.get("reintentar", True)), "inicio": raw.get("inicio") or "imagen",
+            "fuerza": raw.get("fuerza"), "vigilar": bool(raw.get("vigilar"))}
 
 
 @app.post("/api/characters/recommend")
@@ -1658,6 +1664,68 @@ async def characters_generate(cid: str, request: Request):
         raise HTTPException(400, "Tipo de generación desconocido")
     return _task_view(manager().submit("character", title, lambda t: _with_release(t, lambda: run(t)), lane="gpu",
                                        meta={"character": cid, "kind": kind, "prompt": meta["name"]}))
+
+
+@app.post("/api/characters/{cid}/faces")
+async def characters_faces(cid: str):
+    """2.3.2 · Analiza las caras del avatar (YuNet + SFace): misma persona en todas las fotos y recorte de la cara
+    para la hoja. Va en la cola de la CPU (no usa la GPU)."""
+    from ascv2 import characters as chars
+    from ascv2 import faceid
+
+    try:
+        meta = chars.get(cid)
+    except chars.CharacterError as e:
+        raise _char_err(e) from e
+    if not faceid.available():
+        raise HTTPException(400, "Descarga «Identidad facial (YuNet + SFace)» en el Gestor de modelos (39 MB)")
+    if not meta.get("refs"):
+        raise HTTPException(400, "Sube primero un primer plano frontal")
+
+    def run(task: Task):
+        try:
+            res = faceid.analyze_character(cid, lambda d: task.update(**{k: v for k, v in d.items()
+                                                                        if k in ("message", "log")}), task.cancel)
+            return {"character": chars.public(chars.get(cid)), "result": res}
+        except faceid.FaceIDError as e:
+            raise RuntimeError(str(e)) from e
+    return _task_view(manager().submit("faces", f"Caras de «{meta['name']}»", run, lane="cpu",
+                                       meta={"character": cid, "kind": "faces", "prompt": meta["name"]}))
+
+
+@app.post("/api/characters/{cid}/kit")
+async def characters_kit(cid: str, request: Request):
+    """2.3.2 · Kit de identidad para vídeo: crea con FLUX.2 las vistas del giro que faltan (dos versiones por
+    vista, se queda la más parecida si «Identidad facial» está instalada) y analiza las caras."""
+    from ascv2 import characters as chars
+    from ascv2 import imagegen
+
+    b = await _json_dict(request)
+    try:
+        meta = chars.get(cid)
+    except chars.CharacterError as e:
+        raise _char_err(e) from e
+    kit = chars.kit_status(meta)
+    if kit["missing"] and not imagegen.available():
+        raise HTTPException(400, "Hace falta FLUX.2 [klein] 4B (Gestor de modelos, ≈16 GB, sin cuenta) para crear "
+                                 "las vistas que faltan")
+    if "frontal" in kit["missing"]:
+        raise HTTPException(400, "Falta el primer plano frontal: súbelo antes de completar el kit")
+    room = chars.MAX_REFS - len(meta.get("refs") or [])
+    if len(kit["missing"]) > room:
+        raise HTTPException(400, f"Faltan {len(kit['missing'])} vistas y solo caben {room} imágenes más (máximo "
+                                 f"{chars.MAX_REFS}): borra las que sobren")
+    seed = b.get("seed")
+    seed = int(seed) if isinstance(seed, int) and 0 <= seed < 2**31 else int(time.time()) % 2**31
+
+    def run(task: Task):
+        try:
+            return {"character": imagegen.complete_kit(cid, seed, lambda m: task.update(message=m), task.cancel)}
+        except imagegen.ImageGenError as e:
+            raise RuntimeError(str(e)) from e
+    return _task_view(manager().submit("character", f"Kit de identidad de «{meta['name']}»",
+                                       lambda t: _with_release(t, lambda: run(t)), lane="gpu",
+                                       meta={"character": cid, "kind": "kit", "prompt": meta["name"]}))
 
 
 @app.get("/personajes/{cid}/{name}")

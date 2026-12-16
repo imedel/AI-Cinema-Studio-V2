@@ -39,6 +39,24 @@ Cada avatar es una subcarpeta con su `meta.json` y sus imágenes PNG. Por eso pu
 
 **Disco desconectado.** Si eliges una carpeta de un disco externo y el disco no está conectado, ASCV2 **no guarda los avatares en otro sitio a escondidas**. Lo avisa en esta pestaña y en Fotograma a fotograma. Conecta el disco y recarga, o pulsa **Volver a la predeterminada**. Tus avatares no se han borrado.
 
+## Kit de identidad y análisis de caras (2.3.2)
+
+Para que el personaje no cambie durante el vídeo, la hoja de referencia necesita **una cara grande y nítida** y el **giro completo** del personaje, y **todas las fotos deben ser de la misma persona**. La ficha de cada avatar tiene un recuadro *Kit de identidad para vídeo*:
+
+| Botón | Qué hace |
+|---|---|
+| **Completar kit** | Crea con FLUX.2 [klein] las vistas del kit que faltan: tres cuartos, perfil, cuerpo entero y espalda (el frontal lo subes tú). De cada vista hace **dos versiones** y se queda con la más parecida a tu primer plano (con *Identidad facial*). Al terminar, analiza las caras. Tarda unos minutos por vista. |
+| **Analizar caras** | Con *Identidad facial* (YuNet + SFace, 39 MB): detecta la cara en cada foto y la compara con el primer plano principal. Las que no llegan al umbral (coseno 0,363) aparecen en ámbar: «no parece la misma persona». También **recorta la cara a alta resolución** (`cara_hoja.png`) para el panel grande de la hoja. |
+| **Descargar Identidad facial** | Si aún no la tienes. |
+
+Cada foto muestra una etiqueta con su parecido (✓ 0,72, ⚠ 0,21) o «sin cara» (normal en espalda y a veces en perfil). Si cambias las fotos, el análisis queda viejo y el aviso te pide repetirlo. La tarjeta del avatar en la biblioteca muestra si el kit está completo y si las caras están verificadas.
+
+Consejos:
+
+- El **primer plano frontal** es el ancla de todo: de frente, con buena luz, sin gafas de sol y con la cara ocupando buena parte de la foto.
+- Quita las fotos marcadas «no parece la misma persona»: confunden al modelo más de lo que ayudan.
+- Las vistas creadas con FLUX.2 son del mismo personaje, pero revísalas. Si alguna no te convence, bórrala y vuelve a pulsar *Completar kit*.
+
 ## Buenas prácticas
 
 - **Una carpeta para todo.** Elige la carpeta una vez (por ejemplo `/Volumes/DiscoExterno/Avatares`) y crea siempre allí tus avatares. Cualquier proyecto los verá.

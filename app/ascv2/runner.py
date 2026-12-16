@@ -331,6 +331,7 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         env["PYTHONPATH"] = os.pathsep.join([str(paths.app), env.get("PYTHONPATH", "")])
     chain = None
     leak = None
+    identity = None
     mon = monitor.MemoryMonitor().start()
     t_gen = time.time()
     try:
@@ -354,7 +355,7 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
                     hint = _diagnose("\n".join(tail[-80:]))
                     raise GenerationError(f"El motor terminó con error (código {rc}). {hint} Registro: {log_path}")
                 if req.extra.get("pipeline") == "ic-lora" and req.extra.get("sheet"):
-                    leak = _leak_guard(engine, req, env, job, logf, emit, cancel, out_mp4, tail, step_times)
+                    leak, identity = _guard(engine, req, env, job, logf, emit, cancel, out_mp4, tail, step_times)
     finally:
         mem = mon.stop()
     t_gen_end = time.time()
@@ -435,6 +436,16 @@ def generate(p: GenParams, on_progress: ProgressCB | None = None,
         trace["characters"] = cast_res["trace"]
         if leak is not None:
             trace["characters"]["sheet_check"] = leak
+        if identity is not None:
+            trace["characters"]["identity"] = identity
+        elif chain and any(sg.get("identity") for sg in chain["segments"]):
+            from ascv2 import faceid
+
+            try:  # 2.3.2: identidad del vídeo unido (la curva completa, para la vista del resultado)
+                trace["characters"]["identity"] = faceid.video_identity(out_mp4, chain["cast_ids"], st["fps"],
+                                                                        cancel=cancel)
+            except Exception as e:  # noqa: BLE001
+                trace["characters"]["identity"] = {"error": str(e)[:200]}
         trace["prompt"]["scene"] = scene_text  # descripción de la escena (mejorada si se pidió) antes del plan
         if p.characters.get("comprobar"):
             from ascv2 import cast_pipeline
@@ -526,25 +537,64 @@ def _run_engine(engine, cmd: list[str], env: dict, job: Path, logf, emit, cancel
     return rc, tail, step_times
 
 
-def _leak_guard(engine, req: GenRequest, env: dict, job: Path, logf, emit, cancel: threading.Event,
-                video: Path, tail: list[str], step_times: list, prefix: str = "") -> dict | None:
-    """2.3.1 · ¿Aparece la hoja de referencia en el vídeo? Si sí, se repite una vez con otra semilla.
-
-    Se queda el intento con menos fotogramas de hoja. Ver ``ascv2/longvideo.py`` (detector)."""
-    if not req.extra.get("sheet"):
+def _identity(req: GenRequest, video: Path, cancel: threading.Event, tail: int = 0) -> dict | None:
+    """2.3.2 · Parecido de la cara con las referencias a lo largo del vídeo (``ascv2/faceid.py``)."""
+    if not req.extra.get("face_guard"):
         return None
+    from ascv2 import faceid
+
     try:
-        rep = longvideo.check_sheet_leak(video, Path(req.extra["sheet"]), req.fps)
-    except Exception as e:  # noqa: BLE001 - el detector nunca hace perder el vídeo
+        return faceid.video_identity(video, list(req.extra.get("cast_ids") or []), req.fps, cancel=cancel, tail=tail)
+    except Exception as e:  # noqa: BLE001 - la medida nunca hace perder el vídeo
         return {"error": str(e)[:200]}
-    if not rep["leak"] or cancel.is_set() or not req.extra.get("leak_retry", True):
-        if rep["leak"]:
+
+
+def _identity_bad(ident: dict | None) -> bool:
+    """¿Algún personaje con cara visible no parece la misma persona (mediana < umbral de SFace)?"""
+    from ascv2 import faceid
+
+    if not ident or ident.get("error"):
+        return False
+    return any(c.get("median") is not None and c["median"] < faceid.SAME_ID_COS
+               for c in (ident.get("characters") or {}).values())
+
+
+def _attempt_key(leak: dict | None, ident: dict | None) -> tuple:
+    """Para elegir entre dos intentos: menos fotogramas de hoja y, a igualdad, cara más parecida."""
+    from ascv2 import faceid
+
+    return ((leak or {}).get("frames") or 0, -faceid.score(ident) if ident and not ident.get("error") else 0.0)
+
+
+def _guard(engine, req: GenRequest, env: dict, job: Path, logf, emit, cancel: threading.Event,
+           video: Path, tail: list[str], step_times: list, prefix: str = "",
+           id_tail: int = 0) -> tuple[dict | None, dict | None]:
+    """2.3.1/2.3.2 · Revisión del resultado: ¿se ve la hoja de referencia? (2.3.1) ¿sigue siendo la misma cara?
+    (2.3.2, con «Vigilar la cara»). Si falla algo, se repite una vez con otra semilla y se queda el mejor
+    intento: menos fotogramas de hoja y, a igualdad, cara más parecida. Devuelve (hoja, identidad)."""
+    leak = None
+    if req.extra.get("sheet"):
+        try:
+            leak = longvideo.check_sheet_leak(video, Path(req.extra["sheet"]), req.fps)
+        except Exception as e:  # noqa: BLE001 - el detector nunca hace perder el vídeo
+            leak = {"error": str(e)[:200]}
+    ident = _identity(req, video, cancel, id_tail)
+    bad_leak = bool(leak and leak.get("leak"))
+    bad_id = _identity_bad(ident)
+    reasons = (["hoja"] if bad_leak else []) + (["cara"] if bad_id else [])
+    if not reasons or cancel.is_set() or not req.extra.get("leak_retry", True):
+        if bad_leak:
             emit({"phase": "generate", "log": f"{prefix}Aviso: la hoja de referencia aparece en el vídeo "
-                  f"({rep['frames']} fotogramas, desde el segundo {rep['seconds'][0][0] if rep.get('seconds') else 0:.1f})."})
-        return {**rep, "retried": False}
-    emit({"phase": "generate", "message": f"{prefix}La hoja de referencia aparece en el vídeo "
-          f"({rep['frames']} fotogramas): se repite con otra semilla…", "step": 0, "total": None})
-    first = video.with_name(video.stem + "_con_hoja.mp4")
+                  f"({leak['frames']} fotogramas, desde el segundo {leak['seconds'][0][0] if leak.get('seconds') else 0:.1f})."})
+        if bad_id:
+            emit({"phase": "generate", "log": f"{prefix}Aviso: la cara se aleja del personaje "
+                  f"({'; '.join(ident['verdict']['lines'])})"})
+        return (None if leak is None else {**leak, "retried": False, "reason": reasons}), ident
+    why = " y ".join({"hoja": f"la hoja de referencia aparece en el vídeo ({leak['frames']} fotogramas)" if bad_leak else "",
+                      "cara": "la cara no se parece lo bastante al personaje"}[r] for r in reasons)
+    emit({"phase": "generate", "message": f"{prefix}{why[0].upper() + why[1:]}: se repite con otra semilla…",
+          "step": 0, "total": None})
+    first = video.with_name(video.stem + "_intento1.mp4")
     video.replace(first)
     seed2 = (req.seed + 7919) % (2**31 - 1)
     req2 = GenRequest(**{**req.__dict__, "seed": seed2, "output": video, "extra": dict(req.extra)})
@@ -555,13 +605,31 @@ def _leak_guard(engine, req: GenRequest, env: dict, job: Path, logf, emit, cance
         raise GenerationCancelled("Generación cancelada")
     if rc != 0 or not video.exists() or video.stat().st_size == 0:
         first.replace(video)
-        return {**rep, "retried": True, "retry_failed": True}
-    rep2 = longvideo.check_sheet_leak(video, Path(req.extra["sheet"]), req.fps)
-    if rep2["frames"] > rep["frames"]:
+        return ({**(leak or {}), "retried": True, "retry_failed": True, "reason": reasons}, ident)
+    leak2 = None
+    if req.extra.get("sheet"):
+        try:
+            leak2 = longvideo.check_sheet_leak(video, Path(req.extra["sheet"]), req.fps)
+        except Exception as e:  # noqa: BLE001
+            leak2 = {"error": str(e)[:200]}
+    ident2 = _identity(req, video, cancel, id_tail)
+    if _attempt_key(leak2, ident2) > _attempt_key(leak, ident):  # el primero era mejor
         video.replace(video.with_name(video.stem + "_reintento.mp4"))
         first.replace(video)
-        return {**rep, "retried": True, "retry": rep2, "kept": "primero", "seed_used": req.seed}
-    return {**rep2, "retried": True, "first": rep, "kept": "reintento", "seed_used": seed2}
+        return ({**(leak or {}), "retried": True, "retry": leak2, "kept": "primero", "seed_used": req.seed,
+                 "reason": reasons}, {**(ident or {}), "retry": ident2} if ident else ident)
+    first.replace(first.with_name(video.stem + "_con_hoja.mp4") if bad_leak else first)
+    return ({**(leak2 or {}), "retried": True, "first": leak, "kept": "reintento", "seed_used": seed2,
+             "reason": reasons}, {**(ident2 or {}), "first": ident} if ident2 else ident2)
+
+
+def _leak_guard(engine, req: GenRequest, env: dict, job: Path, logf, emit, cancel: threading.Event,
+                video: Path, tail: list[str], step_times: list, prefix: str = "") -> dict | None:
+    """Compatibilidad (2.3.1): solo el resultado de la hoja."""
+    return _guard(engine, req, env, job, logf, emit, cancel, video, tail, step_times, prefix)[0]
+
+
+HANDOFF_WINDOW = 9  # 2.3.2: fotogramas finales entre los que se elige el relevo (≤ 8 se recortan)
 
 
 def _run_ic_chain(engine, req: GenRequest, env: dict, job: Path, logf, emit, cancel: threading.Event) -> dict:
@@ -577,6 +645,7 @@ def _run_ic_chain(engine, req: GenRequest, env: dict, job: Path, logf, emit, can
     steps_all: list = []
     start = req.image
     context: list = []
+    ends: list = []
     for k in range(n):
         if cancel.is_set():
             raise GenerationCancelled("Generación cancelada")
@@ -585,7 +654,9 @@ def _run_ic_chain(engine, req: GenRequest, env: dict, job: Path, logf, emit, can
         sreq = GenRequest(**{**req.__dict__, "image": start, "prompt": prompts[k], "output": out,
                              "frames": longvideo.SEG_FRAMES, "seed": (req.seed + k) % (2**31 - 1),
                              "end_image": req.end_image if last else None,
-                             "extra": {**req.extra, "context_frames": context}})
+                             # 2.3.2: del segundo tramo en adelante el relevo es ancla (continuidad del plano)
+                             "extra": {**req.extra, "context_frames": context,
+                                       "start_anchor": req.extra.get("start_anchor", True) or k > 0}})
         prefix = f"[tramo {k + 1}/{n}] "
         emit({"phase": "generate", "message": f"Generando el tramo {k + 1} de {n} "
               f"({longvideo.SEG_FRAMES / req.fps:.0f} s, con la hoja de referencia)…", "step": 0, "total": None,
@@ -602,19 +673,49 @@ def _run_ic_chain(engine, req: GenRequest, env: dict, job: Path, logf, emit, can
             hint = _diagnose("\n".join(tail[-80:]))
             raise GenerationError(f"El motor terminó con error en el tramo {k + 1} de {n} (código {rc}). {hint} "
                                   f"Registro: {job / 'log.txt'}")
-        leak = _leak_guard(engine, sreq, env, job, logf, emit, cancel, out, tail_all, steps_all, prefix)
+        leak, ident = _guard(engine, sreq, env, job, logf, emit, cancel, out, tail_all, steps_all, prefix,
+                             id_tail=0 if last else HANDOFF_WINDOW)
         segs.append(out)
-        info.append({"file": out.name, "frames": longvideo.SEG_FRAMES, "seed": sreq.seed, "prompt": prompts[k],
-                     "start_image": Path(start).name, "context": [Path(c[0]).name for c in context],
-                     "end_image": Path(req.end_image).name if last and req.end_image else None, "sheet_check": leak})
+        end_i = None
         if not last:
-            start = longvideo.extract_frame(out, -1, job / f"tramo_{k + 1}_ultimo.png")
-            ctx = longvideo.extract_frame(out, -1 - longvideo.CONTEXT_BACK, job / f"tramo_{k + 1}_contexto.png")
+            # 2.3.2 · Relevo: entre los últimos fotogramas, el de cara más parecida (sin caras medidas, el último).
+            # El tramo se recorta ahí y el siguiente empieza exactamente en ese fotograma.
+            end_i = longvideo.SEG_FRAMES - 1
+            if ident and not ident.get("error") and ident.get("tail"):
+                from ascv2 import faceid
+
+                end_i = faceid.handoff_index(ident, ident.get("frames") or longvideo.SEG_FRAMES, HANDOFF_WINDOW)
+            ends.append(end_i if end_i < longvideo.SEG_FRAMES - 1 else None)
+        else:
+            ends.append(None)
+        info.append({"file": out.name, "frames": longvideo.SEG_FRAMES if end_i is None else end_i + 1,
+                     "seed": leak.get("seed_used", sreq.seed) if leak else sreq.seed, "prompt": prompts[k],
+                     "start_image": Path(start).name, "context": [Path(c[0]).name for c in context],
+                     "start_anchor": bool(sreq.extra.get("start_anchor", True)),
+                     "end_image": Path(req.end_image).name if last and req.end_image else None, "sheet_check": leak,
+                     "identity": _identity_brief(ident), "handoff_frame": end_i})
+        if not last:
+            name = "ultimo" if end_i == longvideo.SEG_FRAMES - 1 else "relevo"
+            start = longvideo.extract_frame(out, end_i, job / f"tramo_{k + 1}_{name}.png")
+            ctx = longvideo.extract_frame(out, end_i - longvideo.CONTEXT_BACK, job / f"tramo_{k + 1}_contexto.png")
             context = [[str(ctx), -longvideo.CONTEXT_BACK, 1.0]]
     emit({"phase": "generate", "message": f"Uniendo {n} tramos…", "step": 0, "total": None})
-    joined = longvideo.concat(segs, req.output, req.fps)
-    return {"segments": info, "joined": {**joined, "frames": total}, "commands": commands,
-            "tail": tail_all, "step_times": steps_all, "prompts": prompts}
+    joined = longvideo.concat(segs, req.output, req.fps, ends)
+    frames_out = sum((e + 1 if e is not None else longvideo.SEG_FRAMES) for e in ends) - (n - 1)
+    return {"segments": info, "joined": {**joined, "frames": frames_out, "planned_frames": total},
+            "commands": commands, "tail": tail_all, "step_times": steps_all, "prompts": prompts,
+            "cast_ids": list(req.extra.get("cast_ids") or [])}
+
+
+def _identity_brief(ident: dict | None) -> dict | None:
+    """Identidad de un tramo sin la curva ni los últimos fotogramas (la traza no necesita tanto)."""
+    if not ident:
+        return None
+    if ident.get("error"):
+        return {"error": ident["error"]}
+    return {"verdict": ident.get("verdict"),
+            "characters": {k: {x: v.get(x) for x in ("median", "p10", "with_face", "samples", "face_h_median")}
+                           for k, v in (ident.get("characters") or {}).items()}}
 
 
 def _external_audio(p: "GenParams") -> bool | str:

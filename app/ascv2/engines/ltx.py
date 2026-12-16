@@ -16,6 +16,8 @@ Es la base de «Fotograma a fotograma» (Fase 2): vídeo del fotograma 1 al 2.
   cuantizados, fusionar la LoRA en los pesos int8 pierde casi toda su actualización (docs de
   ltx-2-mlx, «LoRA mode»).
   2.3: ``--single-stage`` o ``--stage-2-ic-lora`` según ``req.extra["ic_topology"]``.
+  2.3.2: fuerza de la IC-LoRA en ``req.extra["ic_strength"]`` (1,3 en el flujo oficial) y, con
+  ``req.extra["start_anchor"]`` = False, sin ancla en el fotograma 0 (la imagen va en la hoja como escenario).
   2.3.1: en una pasada, la receta del flujo oficial de Lightricks para Ingredients
   (``LTX-2.5_ICLoRA_Ingredients_Single_Stage_Distilled.json``: muestreador ``euler_ancestral_cfg_pp``
   a CFG 1 con texto negativo) y el negativo que sugiere la ficha de la IC-LoRA, más términos contra
@@ -68,7 +70,9 @@ class LTXEngine(Engine):
         return cmd
 
     def _anchors(self, req: GenRequest) -> list[str]:
-        cmd = ["--image", str(req.image), "0", "1.0"]
+        # 2.3.2: con «inicio desde la hoja» (``start_anchor`` False) nada fija el fotograma 0, como en el
+        # entrenamiento de Ingredients (first_frame_conditioning_p 0.0) y en su flujo oficial
+        cmd = ["--image", str(req.image), "0", "1.0"] if req.extra.get("start_anchor", True) else []
         for path, idx, strength in req.extra.get("context_frames") or []:
             # Guía fuera del clip (índice negativo = antes del fotograma 0): ltx-2-mlx ≥ 0.18 / upstream v1.6.2
             cmd += ["--image", str(path), str(int(idx)), f"{float(strength):g}", "guide"]
@@ -97,8 +101,10 @@ class LTXEngine(Engine):
                 # ltx-2-mlx: euler_ancestral_cfg_pp exige --single-stage y admite --negative-prompt
                 topo += ["--sampler", "euler_ancestral_cfg_pp", "--negative-prompt",
                          ", ".join(x for x in (INGREDIENTS_NEGATIVE, (req.negative_prompt or "").strip()) if x)]
+            strength = f"{float(req.extra.get('ic_strength') or 1.0):g}"  # 2.3.2: 1,3 en el flujo oficial de ComfyUI
+            strength += "" if "." in strength else ".0"
             return [self.cli(), "ic-lora", "--prompt", req.prompt, "--model", str(req.model_dir),
-                    "--lora", str(req.extra["ic_lora"]), "1.0",
+                    "--lora", str(req.extra["ic_lora"]), strength,
                     "--video-conditioning", str(req.extra["sheet"]), "1.0", "--loop-still-references",
                     *topo, *self._anchors(req), *self._common_tail(req)]
         mode = req.extra.get("mode", "distilled")

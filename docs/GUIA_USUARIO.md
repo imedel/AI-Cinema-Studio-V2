@@ -174,6 +174,19 @@ Con el instalador (método clásico):
    instalador, en `logs/instalacion.log` (o en `$TMPDIR/ascv2-instalacion.log` si falló antes de
    encontrar la carpeta).
 
+## 7 · Novedades de la 2.3.2 (última)
+
+- **Animar imagen mantiene la misma cara.** Con un avatar y la hoja de referencia, *Cómo empieza el vídeo* →
+  **Desde la hoja ★**: tu imagen es el escenario y el vídeo nace del personaje de la hoja, como se entrenó
+  *Ingredients*. Usa una imagen del lugar sin personas; no hace falta «Añadir a la imagen».
+- **Fuerza de la hoja 1,3 ★** (la del flujo oficial). Si aparece la hoja dentro del vídeo, bájala a 1,1–1,2.
+- **Avatares → Kit de identidad**: *Completar kit* crea las vistas que faltan (dos versiones por vista, se
+  queda la más parecida) y *Analizar caras* comprueba que todas las fotos son la misma persona y recorta la
+  cara para la hoja. Necesita *Identidad facial (YuNet + SFace)*, 39 MB, en el Gestor de modelos.
+- **Vigilar la cara ★**: mide el parecido de la cara en el vídeo; si no es la misma persona, repite con otra
+  semilla. La ficha muestra la curva y el tamaño de la cara (mejor ≥ 96 px de alto: plano medio o primer plano).
+- En vídeos de 10–20 s el relevo entre tramos es el fotograma con la cara más parecida.
+
 ## 7 a. Novedades de la 2.3.1
 
 - **La hoja de referencia no debería verse en el vídeo**: por defecto se usa la receta del flujo oficial de

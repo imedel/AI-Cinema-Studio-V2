@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-14",
+  "updated": "2026-12-16",
   "notes": "Tamaños medidos sobre los ficheros publicados en Hugging Face el 11/12/2026. 'revision' = 'main' se resuelve al commit exacto en la primera descarga y queda fijado en models/models.lock.json (versión + SHA-256 de cada fichero). Para fijarlo antes, sustituye 'main' por el hash del commit.",
   "licenses": {
     "apache-2.0": {
@@ -37,6 +37,12 @@
       "name": "MIT (Whisper de OpenAI)",
       "summary": "Licencia abierta: se usa para transcribir audio (subtítulos automáticos y texto de las voces clonadas). Uso comercial permitido.",
       "url": "https://github.com/openai/whisper/blob/main/LICENSE",
+      "commercial": true
+    },
+    "mit-yunet": {
+      "name": "MIT (YuNet, Shiqi Yu)",
+      "summary": "Licencia abierta: detector de caras que ASCV2 usa solo para medir la identidad. Uso comercial permitido.",
+      "url": "https://huggingface.co/opencv/face_detection_yunet/blob/main/LICENSE",
       "commercial": true
     }
   },
@@ -345,6 +351,46 @@
       "gated": false,
       "hidden_in_packages": true,
       "source_doc": "https://huggingface.co/openai/clip-vit-base-patch32"
+    },
+    "face-yunet": {
+      "label": "YuNet (detector de caras, parte de «Identidad facial»)",
+      "repo": "opencv/face_detection_yunet",
+      "revision": "main",
+      "include": [
+        "face_detection_yunet_2023mar.onnx",
+        "LICENSE"
+      ],
+      "size_gb": 0.0003,
+      "license": "mit-yunet",
+      "env": "eval",
+      "engine": null,
+      "gated": false,
+      "hidden_in_packages": true,
+      "optional": true,
+      "notes": "Detector de caras ligero (Wu, Peng y Yu, 2023, Machine Intelligence Research 20(5):656–665). Encuentra caras de unos 10 a 300 px con 5 puntos (ojos, nariz, boca). Se descarga junto a SFace.",
+      "source_doc": "https://huggingface.co/opencv/face_detection_yunet"
+    },
+    "face-sface": {
+      "label": "Identidad facial (YuNet + SFace): misma cara en avatares y vídeos",
+      "repo": "opencv/face_recognition_sface",
+      "revision": "main",
+      "include": [
+        "face_recognition_sface_2021dec.onnx",
+        "LICENSE"
+      ],
+      "size_gb": 0.039,
+      "license": "apache-2.0",
+      "env": "eval",
+      "engine": null,
+      "gated": false,
+      "requires": [
+        "face-yunet"
+      ],
+      "hidden_in_packages": true,
+      "show_in_manager": true,
+      "optional": true,
+      "notes": "Reconocimiento facial SFace (Zhong et al., 2021, IEEE TIP 30:2587–2598) con el detector YuNet, en OpenCV (CPU, 39 MB). ASCV2 lo usa para comprobar que todas las fotos de un avatar son la misma persona, recortar su cara en grande para la hoja de referencia, elegir la mejor de dos vistas generadas con FLUX.2 y vigilar que la cara del vídeo siga siendo la del personaje (umbral de OpenCV: similitud coseno ≥ 0,363). Solo mide: no cambia ninguna cara.",
+      "source_doc": "https://huggingface.co/opencv/face_recognition_sface"
     },
     "tts-clone": {
       "label": "Qwen3-TTS 1.7B Base 8-bit (clonar voces y narrar)",

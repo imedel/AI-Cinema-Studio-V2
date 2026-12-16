@@ -1,5 +1,57 @@
 # Cambios
 
+## 2.3.2 · Animar imagen: la misma cara de principio a fin (inicio desde la hoja, fuerza 1,3, hoja v2, identidad facial) (2026-12-16)
+
+Motivo: en la 2.3.1 la cara mejoraba poco y **el personaje cambiaba a lo largo del vídeo** en *Animar imagen*
+(Estudio). Se revisó cómo se entrenó y cómo usa Lightricks la IC-LoRA *Ingredients* y se midió la identidad con
+un modelo de reconocimiento facial. Fuentes en `docs/FUENTES.md` (51–55).
+
+- **Diagnóstico**:
+  - *Ingredients* se entrenó **sin** condicionar el primer fotograma (`first_frame_conditioning_p 0.0`, ficha,
+    «Training»). El flujo oficial de ComfyUI no ancla ninguna imagen: la hoja va con `LTXAddVideoICLoRAGuide`
+    y el *bypass* activado. ASCV2 fijaba la imagen del usuario como fotograma 0 (`--image … 0 1`). Si en esa
+    imagen había otra persona o el personaje compuesto pequeño, el modelo partía de una cara distinta y la iba
+    «mezclando».
+  - El flujo oficial carga la IC-LoRA con **`strength_model 1.3`** (`LTXICLoRALoaderModelOnly`); ASCV2 usaba 1,0.
+  - La hoja ponía cada vista en un panel pequeño, con la cara ocupando poco. La ficha pide «a face close-up +
+    body turnaround», dice que «bigger panels carry over better» y, contra la deriva de identidad, «a clean,
+    front-facing close-up and full turnaround».
+  - En los tramos (10–20 s), un último fotograma con la cara girada o borrosa se propagaba al tramo siguiente
+    (deriva al encadenar solo con los últimos fotogramas, StreamingT2V).
+- **Cómo empieza el vídeo** (`characters.inicio`): **`referencia` ★** (Estudio): la imagen del usuario entra en
+  la hoja como **panel del escenario** («one clean location panel») y no se pasa `--image` en el fotograma 0
+  (`extra["start_anchor"] = False`). `imagen`: como antes. En Fotograma a fotograma siempre `imagen`. Sin el
+  campo, el servidor usa `imagen` (compatibilidad); la interfaz y el asesor recomiendan `referencia`.
+- **Fuerza de la IC-LoRA** (`characters.fuerza`, 0,8–1,6, ★ 1,3) → `ic-lora --lora RUTA 1.3`.
+- **Hoja v2** (`characters.sheet_layout`/`build_sheet`, `layout: "v2"`):
+  - por personaje, la **cara en grande** (recorte de `faceid`, ≈2,3× el alto de la cara, 3:4, o el mejor
+    primer plano) y el **giro** (cuerpo, tres cuartos, perfil, espalda) empaquetado en filas justificadas;
+  - con `referencia`, el **escenario** en la fila inferior (34 % del alto, recorte central ≤ 2,4:1);
+  - el texto «Reference sheet» nombra cada panel por su posición («**Top Row Left (Character):** …»,
+    «**Bottom Row (Setting):** …»), como los ejemplos de la ficha.
+- **Identidad facial** (nuevo modelo opcional *Identidad facial (YuNet + SFace)*, 39 MB, entorno `eval`,
+  `engine_scripts/face_id.py` + `ascv2/faceid.py`): detector YuNet (MIT) y reconocimiento SFace (Apache 2.0)
+  de OpenCV. Umbral de misma persona: coseno ≥ 0,363 (OpenCV).
+  - **Avatares → Analizar caras** (`POST /api/characters/{id}/faces`, cola de la CPU): parecido de cada
+    foto con el primer plano, aviso de fotos de otra persona y recorte `cara_hoja.png` para la hoja.
+  - **Avatares → Completar kit** (`POST /api/characters/{id}/kit`, GPU): crea con FLUX.2 las vistas del kit
+    que faltan (frontal, tres cuartos, perfil, cuerpo, espalda), **dos candidatas por vista** y se queda la
+    más parecida; después analiza las caras.
+  - **Vigilar la cara ★** (`characters.vigilar`): mide el vídeo (2 fotogramas/s). Si la mediana de algún
+    personaje queda por debajo del umbral, **repite una vez** con `semilla + 7919` y conserva el intento con
+    menos hoja y, a igualdad, más parecido (`runner._guard`, que sustituye a `_leak_guard`).
+  - Resultado: curva de parecido, alto de la cara en píxeles (aviso por debajo de 96 px = 3 celdas latentes)
+    y veredicto; traza `characters.identity`.
+- **Relevo entre tramos por la cara**: entre los 9 últimos fotogramas de cada tramo se elige el de cara más
+  parecida (a igualdad ±0,02, el más tardío). El tramo se recorta ahí (`concat … end_frame`) y el siguiente
+  empieza en ese fotograma (`tramo_k_relevo.png`). Del segundo tramo en adelante el fotograma de relevo sí
+  es ancla.
+- Asesor ★: *Empezar desde la hoja*, *Fuerza 1,3*, *Vigilar la cara*, *Kit de identidad* y *Fotos
+  verificadas* por avatar; «Añadir a la imagen» pasa a opcional con *Desde la hoja*.
+- Ayuda *Personaje fiel*, *Estudio*, *Avatares* y *Solución de problemas* actualizadas.
+- 174 pruebas (nueva `test_v232.py`). YuNet y SFace no se pudieron ejecutar en el entorno de desarrollo: su
+  código se prueba con un sustituto; el análisis real se hace en el Mac al descargarlos.
+
 ## 2.3.1 · Hoja de referencia sin verse en el vídeo, personaje fiel hasta 20 s y motor a elegir en Fotograma a fotograma (2026-12-15)
 
 Motivo: en vídeos con personaje aparecían las fotos de la hoja de referencia dentro del vídeo y la cara se veía

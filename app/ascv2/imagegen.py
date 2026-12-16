@@ -213,8 +213,15 @@ def create_portrait(cid: str, seed: int = 42, log: Log = lambda _m: None,
 
 
 def complete_views(cid: str, views: list[str], seed: int = 42, log: Log = lambda _m: None,
-                   cancel: threading.Event | None = None) -> dict:
+                   cancel: threading.Event | None = None, candidates: int | None = None) -> dict:
+    """Crea con FLUX.2 las vistas que faltan a partir de las fotos del personaje.
+
+    2.3.2: con «Identidad facial» instalada se generan ``candidates`` (2) versiones por vista y se guarda la que
+    más se parece al primer plano principal (coseno de SFace; ver ``ascv2/faceid.py``). Es una selección por
+    verificación: FLUX no garantiza la identidad, la medida sí la comprueba.
+    """
     from ascv2 import characters as chars
+    from ascv2 import faceid
 
     meta = chars.get(cid)
     if not meta.get("refs"):
@@ -222,7 +229,10 @@ def complete_views(cid: str, views: list[str], seed: int = 42, log: Log = lambda
     bad = [v for v in views if v not in VIEW_PROMPTS]
     if bad or not views:
         raise ImageGenError("Vistas no válidas")
+    verify = faceid.available()
+    k = max(1, candidates if candidates is not None else (2 if verify else 1))
     res = chars.public(meta)
+    picks = []
     for i, v in enumerate(views):
         meta = chars.get(cid)
         if len(meta["refs"]) >= chars.MAX_REFS:
@@ -231,9 +241,46 @@ def complete_views(cid: str, views: list[str], seed: int = 42, log: Log = lambda
         refs = sorted(meta["refs"], key=lambda r: (r.get("generated", False), r["view"] != "frontal"))
         srcs = [chars.char_dir(cid) / r["file"] for r in refs[:2]]
         w, h = (768, 1344) if v in ("cuerpo", "espalda") else (1024, 1024)
-        log(f"Creando la vista «{chars.VIEWS[v]}» ({i + 1}/{len(views)})…")
         with tempfile.TemporaryDirectory() as td:
-            out = edit(srcs, view_prompt(meta, v), Path(td) / f"{v}.png", seed=seed + i, width=w, height=h,
-                       log=log, cancel=cancel)
-            res = chars.add_reference(cid, out, v, generated=True)
+            outs = []
+            for j in range(k):
+                log(f"Creando la vista «{chars.VIEWS[v]}» ({i + 1}/{len(views)})"
+                    + (f", versión {j + 1} de {k}" if k > 1 else "") + "…")
+                outs.append(edit(srcs, view_prompt(meta, v), Path(td) / f"{v}_{j}.png", seed=seed + i + 1000 * j,
+                                 width=w, height=h, log=log, cancel=cancel))
+            choice, why = 0, "sin verificar"
+            if verify and v != "espalda":
+                anchor = faceid.anchor_ref(meta)
+                try:
+                    sc = faceid.candidate_scores(outs, chars.char_dir(cid) / anchor["file"], cancel=cancel)
+                    choice, why = faceid.pick_candidate(sc, v)
+                except faceid.FaceIDError as e:
+                    log(f"No se pudo comprobar el parecido: {e}")
+            log(f"Vista «{chars.VIEWS[v]}»: se guarda la versión {choice + 1} ({why}).")
+            picks.append({"view": v, "version": choice + 1, "of": k, "why": why})
+            res = chars.add_reference(cid, outs[choice], v, generated=True)
+    return {**res, "picks": picks}
+
+
+def complete_kit(cid: str, seed: int = 42, log: Log = lambda _m: None,
+                 cancel: threading.Event | None = None) -> dict:
+    """2.3.2 · Kit de identidad para vídeo: crea las vistas del giro que faltan y analiza las caras."""
+    from ascv2 import characters as chars
+    from ascv2 import faceid
+
+    meta = chars.get(cid)
+    missing = chars.kit_status(meta)["missing"]
+    room = chars.MAX_REFS - len(meta.get("refs") or [])
+    if "frontal" in missing:
+        raise ImageGenError("Falta el primer plano frontal: súbelo (o créalo desde la descripción) antes del kit")
+    if len(missing) > room:
+        raise ImageGenError(f"Faltan {len(missing)} vistas y solo caben {room} imágenes más (máximo "
+                            f"{chars.MAX_REFS}): borra las que sobren (expresiones repetidas, fotos casi iguales)")
+    res = chars.public(meta)
+    if missing:
+        res = complete_views(cid, missing, seed, log, cancel)
+    if faceid.available():
+        log("Analizando las caras del kit…")
+        faceid.analyze_character(cid, lambda d: log(d.get("message") or d.get("log") or ""), cancel)
+        res = {**chars.public(chars.get(cid)), "picks": res.get("picks", [])}
     return res

@@ -77,6 +77,18 @@ Registros: `ASCV2/logs/instalacion.log` (instalador), `ASCV2/logs/lanzador.log` 
 | «Este motor no admite Fotograma a fotograma» | FastWan o Wan 5B | LTX-2.5 ★ o Wan2.2 A14B (experimental). |
 | Wan2.2 A14B no termina en mi imagen final | Wan2.2 A14B no se entrenó para el fotograma final | LTX-2.5, o fotos de la misma escena y transición sencilla. |
 
+## Identidad del personaje en Animar imagen (2.3.2)
+
+| Síntoma | Causa | Qué hacer |
+|---|---|---|
+| El personaje cambia a lo largo del vídeo | Imagen fijada como fotograma 0 (fuera de lo entrenado por *Ingredients*), cara pequeña en la hoja, fotos de otra persona o relevo malo entre tramos | *Desde la hoja* ★, fuerza 1,3 ★, *Vigilar la cara* ★; en Avatares, *Completar kit* y *Analizar caras*; plano medio o primer plano. |
+| «No parece la misma persona» en una foto del avatar | Otra persona, muy girada, gafas de sol u otro estilo | Bórrala o sustitúyela (espalda o perfil sin cara detectada es normal). |
+| *Vigilar la cara* desactivado | Falta *Identidad facial (YuNet + SFace)* | Gestor de modelos (39 MB). |
+| La cara mide menos de 96 px en el vídeo | Menos de 3 celdas latentes para los rasgos | Plano medio o primer plano; escribe «medium shot» o «close-up». |
+| La hoja aparece con fuerza 1,3 | Más fuerza pega más el vídeo a la hoja | 1,1–1,2. |
+| El vídeo no empieza exactamente en mi imagen | Con *Desde la hoja* la imagen es el escenario | Elige *Exactamente tu imagen* si necesitas ese fotograma (la cara puede parecerse menos). |
+| Analizar caras no ve caras en un avatar dibujado o 3D | YuNet/SFace se entrenaron con fotos reales | El aviso es orientativo; revisa las fotos a ojo. |
+
 ## Personajes: errores corregidos en la 2.2.2
 
 | Síntoma | Causa | Qué hacer |
